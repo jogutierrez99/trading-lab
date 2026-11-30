@@ -38,6 +38,33 @@ class ValidatorContext:
                     raise
         raise AssertionError("Unreachable")
 
+    def capture_verified(self, request, sources):
+        from .verified_audit_source import HostVerifiedAuditProjection
+
+        if any(type(source) is not HostVerifiedAuditProjection for source in sources.values()):
+            raise ResearchError("VERIFIED_SOURCE_REQUIRED")
+        result = self.capture(request, sources)
+        for source in sources.values():
+            projection = source.projection()
+            body = projection.body
+            result["references"].extend(
+                [
+                    {
+                        "reference_id": projection.projection_id,
+                        "kind": "VERIFIED_PROJECTION_COMMITMENT",
+                        "sha256": projection.content_sha256,
+                    },
+                    {
+                        "reference_id": "index." + body.evidence_index_sha256,
+                        "kind": "FULL_PRIVATE_INDEX_COMMITMENT",
+                        "sha256": body.evidence_index_sha256,
+                    },
+                ]
+            )
+        if len(result["references"]) > 50:
+            raise ResearchError("CONTEXT_ENTITY_LIMIT")
+        return result
+
     def _capture(self, request, sources, metrics):
         checkpoint = None
         references, graphs, audits, all_cases = {}, [], [], {}

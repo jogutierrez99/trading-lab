@@ -143,10 +143,7 @@ class QuantValidator:
                         raise ResearchError("CONTEXT_LIMIT_EXCEEDED")
                     entry.context_bytes = context
                     entry.history.append({"state": "RESERVED_SIMULATED"})
-                    with self._provider.observing(invocation):
-                        invocation["intent"] = True
-                        entry.history.append({"state": "INVOCATION_INTENT"})
-                        raw = self._provider.respond(context)
+                    raw = self._invoke(entry, invocation, context)
                     invocation["response_received"] = True
                     if type(raw) is bytes and len(raw) <= OUTPUT_LIMIT + 1:
                         entry.response_bytes = raw
@@ -206,6 +203,27 @@ class QuantValidator:
             return self._result(
                 "CONFLICT" if code == "CONFLICT" else "BLOCKED", code, request, admission, ()
             )
+
+    @staticmethod
+    def _trace():
+        return {
+            "state": "VALIDATOR_INVOCATION",
+            "intent": False,
+            "observed_calls": 0,
+            "response_received": False,
+        }
+
+    def _invoke(self, entry, invocation, context):
+        """Shared L01 boundary for legacy and explicitly verified sources."""
+        with self._provider.observing(invocation):
+            invocation["intent"] = True
+            entry.history.append({"state": "INVOCATION_INTENT"})
+            return self._provider.respond(context)
+
+    def run_verified_projection(self, request_bytes, *, sources):
+        from .verified_audit_runner import run_verified
+
+        return run_verified(self, request_bytes, sources)
 
     @staticmethod
     def _result(

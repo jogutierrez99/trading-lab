@@ -1,7 +1,52 @@
 # Estado actual del Trading Lab
 
-[Validador V1, 5.9B.3](agents/agent-03-validator-implementation-v1.md), implementación
-local exclusivamente simulada pendiente de revisión: ValidationAssessment 1.0 reutiliza
+[Coordinador 5.9B.4C](agents/agent-04-coordinator-implementation-v1.md): D4-R
+corroboró D4-M01 (sobrecoste liquidado y bloqueo persistente) y D4-M02 (puente del
+intento acreditado). El lote de 968 IDs dio 967 PASS/1 FAIL de preparación; dos
+repeticiones aisladas PASS no sustituyen ese resultado. El bloqueo nativo conservó
+UNKNOWN; su causa no se confunde con D4R-M03, fuga de capacidades de una fábrica
+de pruebas que fallaba antes del yield.
+
+R3-FIX conserva M03 y corrige dos observaciones posteriores: el lock legacy ya no
+inicializa contenido antes de adquirir exclusión; usa LockFileEx sobre un rango
+vacío, distingue contención nativa de errores de acceso y conserva interoperabilidad
+CRT. La postcondición de catálogo de bridge se ejecuta en finally también si falla
+el consumidor, conservando ambas excepciones mediante encadenamiento.
+Aceptación conjunta del 29/11/2026: 1.014 nodeids distintos PASS (986 anteriores +
+28 nuevos), cero FAIL, ERROR y SKIP; 4.748,60 segundos en un proceso limpio.
+El test concurrente legacy pasa además en dos procesos nuevos y los vecinos en
+ambos órdenes; los tres diagnósticos R3 pasan. No se suman repeticiones.
+Un observador adicional comparó literalmente sys.path con la colección y devolvió
+1 pese al resultado pytest 0: otro diagnóstico identifica una inserción normal de
+pytest.Package.setup; se conservan ambos resultados y su límite de observación.
+Fábrica, contenido, SHA y cwd finales restaurados; las pruebas M03 comprueban la
+restauración por ámbito. Solo processes.py cambia en producción; D4-M01/M02,
+B01/B02 y contratos permanecen intactos. Preparado para auditoría de las correcciones,
+sin declarar aprobada 5.9B.4D ni publicar.
+Cuatro pruebas nativas de enlaces y selecciones históricas siguen pendientes;
+SMA y formato global ajenos al alcance no se corrigen. Sin activación operativa,
+inicio de 5.9C ni flujos conectados.
+
+[Frontera de evidencia](agents/verified-audit-projection-v1.md): verificación
+privada íntegra y proyección acotada, con revisión F01/F02 favorable E3-R.
+Conserva bytes/SHA originales, política consultiva y vía legacy. El fixture original
+sigue bloqueado por UNOBSERVED_DECLARED frente a CONSUMED; el positivo es otro
+expediente sintético coherente. NO_DECISION no autoriza trading. R-LOW-01 de cursor
+permanece abierto, sin corregir el catálogo ni debilitar privacidad.
+
+[Puente 5.9B.4B](agents/protocol-compatibility-v1.md): implementación local para
+revisión, exclusivamente simulada. Admisión explícita con evidencia por expediente,
+manifiesto/fingerprint originales, fuentes y datos sintéticos comprobados, permiso
+externo de simulación y vínculo transaccional con el intento. Las correcciones
+locales B01/B02 añaden confinamiento NTFS y vínculo inmutable entre la base
+acreditada, el intento, la petición y el workspace; revisión independiente favorable.
+El gate legacy no recibe alias. P01–P22 y C09 tienen aceptación dirigida;
+la aceptación global de 5.9B.4C se verifica por separado.
+El [borrador del Coordinador](agents/agent-04-coordinator-implementation-v1.md)
+permanece pendiente de revisión e integración. Sin activación operativa.
+
+[Validador V1, 5.9B.3](agents/agent-03-validator-implementation-v1.md), integrado
+por PR #12 en `69ffc24588699f9b736d3eb315ee3e1c0c252c75`: ValidationAssessment 1.0 reutiliza
 ModelReview y conserva el AuditVerdict original. Contexto auditor de solo lectura,
 captura acotada con checkpoint, proveedor falso y recibos en memoria. Solo observaciones
 declarativas contrastadas y limitaciones con referencias; no acredita resultados ni

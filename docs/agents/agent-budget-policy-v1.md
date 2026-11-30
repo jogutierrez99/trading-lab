@@ -173,3 +173,40 @@ No validar credenciales mediante una llamada pagada implícita. No copiar claves
 proyectos o cuentas privadas al contexto del agente o al repositorio.
 Las simulaciones deben arrancar sin claves OpenAI y sin leer .env: proveedor falso
 inyectado explícitamente, sin fallback a un adaptador real ni a precios caducados.
+
+## 9. Corrección local D4-M01 — solo simulación
+
+La auditoría global encontró que liquidar 6 céntimos sobre quote de 5 no impedía
+una llamada posterior. SimulationBudget conserva ahora el cargo SETTLED=6 y emite
+BudgetQuoteOverrun con diagnóstico versionado: importe garantizado/real, call_id,
+mes, hash de procedencia y revisión obligatoria, sin mecanismo de reanudación.
+La liquidación se confirma antes del diagnóstico; no se revierte ni se reduce a 5.
+
+El bloqueo se deriva de api_calls, sin tabla, saldo o flag Python adicional.
+Se aplica a provider=SIMULATED_ONLY y purpose TLAgents.simulation/1.0, cuyo contrato
+reserva exactamente maximum_cents del SyntheticQuote. Para operaciones coordinadas
+se contrasta además con el quote del input inmutable y su SHA en agent_operations.
+No se presupone esa equivalencia para otros protocolos históricos del ledger.
+
+reserve vuelve a comprobar los excesos en el mismo BEGIN IMMEDIATE que la reserva.
+La lectura incluye todos los meses y expedientes; cambiar rol, representación,
+quote o mes no resuelve el incumplimiento. Reiniciar reconstruye el bloqueo desde
+las filas canónicas. clear bloquea también aviso/cierre. No hay API de aprobación
+o borrado de exceso; una futura resolución exige autorización y diseño separados.
+
+El Coordinador registra la etapa denegada como BLOCKED, con diagnóstico y cero
+invocaciones: no crea reserva API ni intención de proveedor. Los resultados previos
+se conservan. Una conciliación puede registrar otros cargos ya incurridos; el bloqueo
+de nuevo gasto no permite ocultar la verdad financiera. BILLING queda BLOCKED por
+exceso conocido, sin inventar que el importe liquidado sea UNKNOWN o cero.
+
+La prueba existente de cuatro campos continúa siendo una atestación explícita del
+host Python confiable, nunca salida de agente ni autenticación mediante hash.
+reconcile admite invoice_bytes opcionales, limitados a 64 KiB: comprueba SHA exacto,
+JSON estricto, call_id e importe de una factura sintética cerrada, sin resolver rutas.
+Sin bytes no afirma haber autentificado un documento externo. El recibo canónico
+conserva la procedencia original; ningún campo de factura modifica el quote inicial.
+
+Las nuevas regresiones verifican importes 4/5/6, invoice inválida o SHA discordante,
+repetición, concurrencia, reinicio, mes, otro rol/expediente, quote alterado y ausencia
+de llamada/reserva adicional. Los precios y el ledger reales permanecen intactos.
