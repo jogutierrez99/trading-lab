@@ -1,5 +1,27 @@
 # Estado actual del Trading Lab
 
+## Estado vigente — 30/11/2026
+
+Coordinador Multiagente V1 integrado por [PR #13](https://github.com/jogutierrez99/trading-lab/pull/13)
+en `f59eaf14e49403c47376fc954272662f4ccf0336`. La auditoría global R4 fue favorable
+en alcance simulado: 1.014 pruebas seleccionadas PASS y una carrera real adicional
+PASS por separado; no toda la suite. C15 conserva cuatro ensayos nativos pendientes.
+Sin CI acreditada ni activación de servicios por el merge.
+
+[5.9C-A](agents/researcher-openai-adapter-v1.md): desarrollo local de la frontera
+Responses para el Investigador, configuración explícita y pruebas offline. Pendiente
+de revisión; integración/admisión de IA real y piloto 5.9C-B todavía bloqueados.
+No se reutilizan permisos o precios sintéticos para llamadas reales. Flujos 1/2
+todavía no conectados; sin scheduling, Telegram, backtests automáticos o trading.
+
+R-LOW-01 permanece pendiente antes del primer uso que dependa de intake multipágina
+continuado. La nueva vía offline no continúa cursores. Se conservan 56 tests históricos
+y 30 legacy fuera de la selección anterior, POSIX nativo pendiente, SMA preexistente,
+dos incumplimientos históricos de formato y las limitaciones de host confiable,
+ReceiptBook en memoria y ausencia de exactamente una vez remoto.
+
+## Notas históricas de preparación del Coordinador, anteriores a R4 y PR #13
+
 [Coordinador 5.9B.4C](agents/agent-04-coordinator-implementation-v1.md): D4-R
 corroboró D4-M01 (sobrecoste liquidado y bloqueo persistente) y D4-M02 (puente del
 intento acreditado). El lote de 968 IDs dio 967 PASS/1 FAIL de preparación; dos
@@ -44,6 +66,8 @@ El gate legacy no recibe alias. P01–P22 y C09 tienen aceptación dirigida;
 la aceptación global de 5.9B.4C se verifica por separado.
 El [borrador del Coordinador](agents/agent-04-coordinator-implementation-v1.md)
 permanece pendiente de revisión e integración. Sin activación operativa.
+
+## Componentes integrados antes del Coordinador
 
 [Validador V1, 5.9B.3](agents/agent-03-validator-implementation-v1.md), integrado
 por PR #12 en `69ffc24588699f9b736d3eb315ee3e1c0c252c75`: ValidationAssessment 1.0 reutiliza
