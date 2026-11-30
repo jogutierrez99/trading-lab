@@ -1,4 +1,4 @@
-"""Researcher V1, simulation only. No admission, ledger, execution or notification tools."""
+"""Researcher V1. Fake or explicit offline API adapter; no operational tools."""
 
 import re
 
@@ -19,6 +19,7 @@ from .models import (
     decode,
     identity,
 )
+from .openai_researcher import OpenAIResearcherProvider
 from .provider import FakeProvider
 from .receipts import ReceiptBook
 
@@ -86,36 +87,67 @@ def validate_proposal(proposal: ResearchHypothesis, request: ResearchRequest, ca
 
 
 class QuantResearcher:
-    """Invocable local component. Only the shipped fake provider is accepted in V1.
-
-    A Protocol exists for later adaptation, but an arbitrary injected Python object
-    would be a capability to perform real effects. Supporting real adapters requires
-    a new reviewed boundary; this constructor cannot silently enable one.
-    """
+    """Fake V1 plus the exact offline 5.9C-A wire adapter; no arbitrary transport."""
 
     def __init__(
         self,
         catalogue: CatalogContext,
-        provider: FakeProvider,
+        provider: FakeProvider | OpenAIResearcherProvider,
         receipts: ReceiptBook,
         *,
         gate: SimulationGate | None = None,
     ):
-        if type(provider) is not FakeProvider or type(catalogue) is not CatalogContext:
+        if (
+            type(provider) not in (FakeProvider, OpenAIResearcherProvider)
+            or type(catalogue) is not CatalogContext
+        ):
             raise TypeError("Only explicit simulation components are supported")
         if type(receipts) is not ReceiptBook:
             raise TypeError("An explicit disposable receipt book is required")
         self._catalogue, self._provider, self._book = catalogue, provider, receipts
         self._gate = SimulationGate.model_validate((gate or SimulationGate()).model_dump())
 
+    def _finish(self, entry, result):
+        if type(self._provider) is OpenAIResearcherProvider:
+            observed = next(
+                (v for v in reversed(entry.history) if v.get("state") == "OPENAI_OFFLINE_OBSERVED"),
+                None,
+            )
+            result["receipt"]["provider_version"] = self._provider.version
+            result["receipt"]["provider_metadata"] = (
+                observed["metadata"] if observed else self._provider.metadata()
+            )
+            result["receipt"]["simulated_invocations"] = observed["calls"] if observed else 0
+            self._provider.check_private_value(result)
+        return self._book.finish(entry, result)
+
     def run(self, request_bytes: bytes, *, documents: tuple = ()) -> dict:
         request, admission, capture, raw = None, None, None, None
         calls = 0
         try:
+            if type(self._provider) is not FakeProvider:
+                self._provider.check_private_bytes(request_bytes)
             request = decode(request_bytes, ResearchRequest, INPUT_LIMIT)
+            if type(self._provider) is not FakeProvider:
+                try:
+                    self._provider.check_private_value(request.model_dump(mode="json"))
+                except ResearchError:
+                    # _result must not copy a contaminated identifier into the
+                    # otherwise safe admission-error receipt.
+                    request = None
+                    raise
             if public_data(request.model_dump(mode="json")) != request.model_dump(mode="json"):
                 raise ResearchError("PRIVATE_REQUEST_CONTEXT")
             sources = source_context(request, documents)
+            if type(self._provider) is not FakeProvider:
+                self._provider.check_private_value(sources)
+                for doc in documents:
+                    self._provider.check_private_bytes(doc.content)
+            provider_identity = (
+                {"provider_configuration": self._provider.fingerprint}
+                if type(self._provider) is not FakeProvider
+                else {}
+            )
             admission = identity(
                 "ResearchAdmission",
                 {
@@ -124,6 +156,7 @@ class QuantResearcher:
                     "instructions_version": INSTRUCTIONS_VERSION,
                     "instructions_sha256": sha(SYSTEM_INSTRUCTIONS.encode()),
                     "limits": self._catalogue.limits.model_dump(),
+                    **provider_identity,
                 },
             )
             with self._book.claim(request.request_id, admission, request_bytes) as (entry, new):
@@ -131,9 +164,12 @@ class QuantResearcher:
                     if entry.result_bytes is not None:
                         from trading_lab_catalog.verification import parse
 
-                        return parse(entry.result_bytes)
+                        result = parse(entry.result_bytes)
+                        if type(self._provider) is not FakeProvider:
+                            self._provider.check_private_value(result)
+                        return result
                     # A previous interrupted in-memory operation is never sent again.
-                    return self._book.finish(
+                    return self._finish(
                         entry,
                         self._result(
                             "UNKNOWN",
@@ -164,12 +200,34 @@ class QuantResearcher:
                     if public_data(packet) != packet:
                         raise ResearchError("PRIVATE_PROVIDER_CONTEXT")
                     context = canonical(packet).encode("utf-8")
+                    if type(self._provider) is not FakeProvider:
+                        try:
+                            self._provider.check_private_value(packet)
+                            self._provider.check_private_bytes(context)
+                        except ResearchError:
+                            capture = None
+                            raise
                     if len(context) > self._catalogue.limits.max_bytes:
                         raise ResearchError("CONTEXT_LIMIT_EXCEEDED")
                     entry.context_bytes = context
                     entry.history.append({"state": "RESERVED_SIMULATED"})
                     calls = 1
-                    raw = self._provider.respond(context)
+                    observed_before = self._provider.calls
+                    try:
+                        raw = self._provider.respond(context)
+                    finally:
+                        if type(self._provider) is not FakeProvider:
+                            metadata = self._provider.metadata()
+                            delta = self._provider.calls - observed_before
+                            if not delta:
+                                metadata["observation"] = {"state": "NOT_INVOKED", "usage": None}
+                            entry.history.append(
+                                {
+                                    "state": "OPENAI_OFFLINE_OBSERVED",
+                                    "calls": delta,
+                                    "metadata": metadata,
+                                }
+                            )
                     if type(raw) is not bytes:
                         raise ResearchError("RESPONSE_INVALID")
                     entry.response_bytes = raw
@@ -224,7 +282,7 @@ class QuantResearcher:
                         capture=capture,
                         calls=calls,
                     )
-                return self._book.finish(entry, result)
+                return self._finish(entry, result)
         except (ResearchError, ValueError, ValidationError, TypeError):
             # Invalid admission cannot create a second invocation or overwrite a receipt.
             import sys

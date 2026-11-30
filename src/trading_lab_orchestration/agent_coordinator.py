@@ -686,6 +686,12 @@ class AgentCoordinator:
             quote=quote,
         )
 
+    def research_openai_offline(self, request_id, permission, provider, *, quote=None):
+        """5.9C-A explicit adapter route; same RESEARCH operation, no live activation."""
+        from .research_openai import research_openai_offline
+
+        return research_openai_offline(self, request_id, permission, provider, quote=quote)
+
     def design_binding(self, request_id, candidate_id, capabilities):
         row = self.journal.operation(request_id, "RESEARCH")
         if not row or row["status"] != "COMPLETE":

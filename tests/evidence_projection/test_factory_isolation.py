@@ -4,6 +4,7 @@ import os
 import sys
 from contextlib import contextmanager
 from copy import deepcopy
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -246,7 +247,22 @@ def test_m03_success_keeps_scientific_bytes_and_consultative_validation(tmp_path
         source = host.verified_audit_projection(req)
         original = source._raw
         assert sha(original) == expected and source.snapshot()["expected_sha256"] == expected
-        assert source.projection().body.evidence_reference_count == 344
+        # The native runtime contains every orchestration module, including the
+        # new adapter seam. Verify the full sealed set, rather than a frozen count.
+        references = parse(original)["references"]
+        entries = parse(source._bundle)["index"]["entries"]
+        assert source.projection().body.evidence_reference_count == len(references) == len(entries)
+        assert {item["reference_key"] for item in entries} == set(references)
+        adapter_reference = [
+            key
+            for key in references
+            if key.endswith("/native-runtime/src/trading_lab_orchestration/research_openai.py")
+        ]
+        assert len(adapter_reference) == 1
+        adapter_path = (
+            Path(__file__).parents[2] / "src/trading_lab_orchestration/research_openai.py"
+        )
+        assert references[adapter_reference[0]]["sha256"] == sha(adapter_path.read_bytes())
         raw = projection_request(source)
         fake = FakeValidatorProvider()
         inputs = host.verified_validation_inputs(req, raw, (source,), provider=fake)
