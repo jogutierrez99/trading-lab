@@ -449,12 +449,21 @@ class PreparedAudit:
 
     def validate_for_graph(self, graph: dict) -> dict:
         saved, v = self.snapshot(), self.verdict()
+        return self.validate_captured(saved, v, graph)
+
+    @staticmethod
+    def validate_captured(saved, v, graph, *, documents=None):
+        """Shared scientific checks; callers still need their own source admission."""
         run, exp = graph["run"], graph["experiment"]
         if v.audit_status != "COMPLETED_WITH_LIMITATIONS" or v.gates["A"].status != "INTEGRITY_OK":
             raise ResearchError("AUDIT_BLOCKED")
         if (v.run_id, v.experiment_id) != (run["id"], exp["id"]):
             raise ResearchError("AUDIT_LINEAGE_MISMATCH")
-        docs = {k: bytes.fromhex(raw) for k, raw in saved["documents"].items()}
+        docs = (
+            documents
+            if documents is not None
+            else {k: bytes.fromhex(raw) for k, raw in saved["documents"].items()}
+        )
         if sha(docs[saved["run_evidence_key"]]) != run["evidence_sha256"]:
             raise ResearchError("AUDIT_RUN_ANCHOR_MISMATCH")
         if any(a["sha256"] not in {sha(raw) for raw in docs.values()} for a in graph["artifacts"]):

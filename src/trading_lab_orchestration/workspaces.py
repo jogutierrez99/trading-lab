@@ -74,7 +74,7 @@ def changes(attempt: dict) -> dict[str, str | None]:
     }
 
 
-def create_workspace(attempt: dict, allowed: list[str]) -> None:
+def create_workspace(attempt: dict, allowed: list[str], *, boundary=None) -> None:
     repo, workspace = Path(attempt["repo"]), Path(attempt["workspace"])
     if workspace.exists():
         raise ValueError("Workspace already exists; refusing ambiguous directory")
@@ -83,6 +83,13 @@ def create_workspace(attempt: dict, allowed: list[str]) -> None:
             raise ValueError(f"Target already exists at base commit: {name}")
         if (repo / name).exists():
             raise ValueError(f"Target collides with user working files: {name}")
+    if boundary is not None:
+        from .compatibility_boundary import CompatibilityBoundary
+
+        if type(boundary) is not CompatibilityBoundary:
+            raise TypeError("EXPLICIT_COMPATIBILITY_BOUNDARY_REQUIRED")
+        # Git accepts an empty directory whose identity is already held natively.
+        boundary.prepare_workspace(workspace)
     # No checkout/reset/stash of the user's working tree. No commits, cleanup or push.
     options = ("--no-checkout",) if os.name == "nt" else ()
     git(
@@ -101,4 +108,6 @@ def create_workspace(attempt: dict, allowed: list[str]) -> None:
         if git(workspace, "rev-parse", "HEAD") != attempt["base_commit"]:
             raise ValueError("New worktree does not point to the frozen base")
         git(workspace, "read-tree", "--reset", "-u", "HEAD")
+    if boundary is not None:
+        boundary.pin_targets(workspace, allowed)
     write_json(Path(attempt["root"]) / "baseline.json", inventory(workspace))

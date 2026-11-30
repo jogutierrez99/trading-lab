@@ -1,5 +1,6 @@
 """Bounded argv-only processes and an OS-owned coordinator lock; never read credentials."""
 
+import errno
 import os
 import signal
 import subprocess
@@ -40,32 +41,68 @@ def safe_environment(workspace: Path, *, omit: tuple[str, ...] = ()) -> dict[str
 
 
 @contextmanager
+def _windows_coordinator_lock(descriptor: int) -> Iterator[None]:
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes as w
+
+    class Overlapped(ctypes.Structure):
+        _fields_ = [
+            ("Internal", ctypes.c_size_t),
+            ("InternalHigh", ctypes.c_size_t),
+            ("Offset", w.DWORD),
+            ("OffsetHigh", w.DWORD),
+            ("hEvent", w.HANDLE),
+        ]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.LockFileEx.argtypes = [
+        w.HANDLE,
+        w.DWORD,
+        w.DWORD,
+        w.DWORD,
+        w.DWORD,
+        ctypes.POINTER(Overlapped),
+    ]
+    kernel.LockFileEx.restype = w.BOOL
+    kernel.UnlockFileEx.argtypes = [w.HANDLE, w.DWORD, w.DWORD, w.DWORD, ctypes.POINTER(Overlapped)]
+    kernel.UnlockFileEx.restype = w.BOOL
+    native = msvcrt.get_osfhandle(descriptor)
+    offset = Overlapped()  # The same [0, 1) range used by the legacy CRT lock.
+    # LockFileEx can lock beyond EOF: no competing initialization writes or flushes.
+    if not kernel.LockFileEx(native, 0x3, 0, 1, 0, ctypes.byref(offset)):
+        error = ctypes.WinError(ctypes.get_last_error())
+        if error.winerror == 33:  # ERROR_LOCK_VIOLATION, not generic access denial.
+            raise ValueError("Another implementation coordinator owns the OS lock") from error
+        raise error
+    try:
+        yield
+    finally:
+        if not kernel.UnlockFileEx(native, 0, 1, 0, ctypes.byref(offset)):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+
+@contextmanager
 def coordinator_lock(path: Path) -> Iterator[None]:
     path.parent.mkdir(parents=True, exist_ok=True)
+    # Contents are opaque. Existing files remain intact; a new empty file is sufficient.
     with path.open("a+b") as handle:
-        if path.stat().st_size == 0:
-            handle.write(b"0")
-            handle.flush()
-        handle.seek(0)
+        if os.name == "nt":
+            with _windows_coordinator_lock(handle.fileno()):
+                yield
+            return
+        import fcntl
+
         try:
-            if os.name == "nt":
-                import msvcrt
-
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
+            if exc.errno not in {errno.EAGAIN, errno.EWOULDBLOCK}:
+                raise
             raise ValueError("Another implementation coordinator owns the OS lock") from exc
         try:
             yield
         finally:
-            handle.seek(0)
-            if os.name == "nt":
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 class WindowsJob:

@@ -247,6 +247,59 @@ class Coordinator:
         *,
         pilot=None,
     ) -> dict:
+        return self._prepare(task_id, repo, artifacts, plan, repair, pilot=pilot)
+
+    def prepare_with_compatibility(
+        self,
+        task_id,
+        repo,
+        artifacts,
+        plan,
+        compatibility_reference,
+        authorization_reference,
+        *,
+        repair=False,
+    ):
+        """Explicit disposable host admission; legacy review_runner is unchanged."""
+        from .compatibility_boundary import CompatibilityBoundary
+
+        with CompatibilityBoundary(self.store, repo, artifacts) as boundary:
+            return self._prepare(
+                task_id,
+                boundary.repo,
+                boundary.artifacts,
+                plan,
+                repair,
+                compatibility=(compatibility_reference, authorization_reference),
+                boundary=boundary,
+            )
+
+    def _preparation_checkpoint(self, point):
+        """Trusted fault-injection seam; no callback is accepted from requests."""
+
+    def _prepare(
+        self,
+        task_id,
+        repo,
+        artifacts,
+        plan,
+        repair=False,
+        *,
+        pilot=None,
+        compatibility=None,
+        boundary=None,
+    ):
+        if compatibility is not None:
+            from .compatibility_boundary import CompatibilityBoundary
+
+            if (
+                type(boundary) is not CompatibilityBoundary
+                or not boundary.active
+                or boundary.repo != Path(repo).absolute()
+                or boundary.artifacts != Path(artifacts).absolute()
+            ):
+                raise ValueError("EXPLICIT_COMPATIBILITY_BOUNDARY_REQUIRED")
+            boundary.check()
         plan = ImplementationPlan.model_validate_json(canonical(plan.model_dump(mode="json")))
         with coordinator_lock(self.lock):
             repo = Path(git(repo.resolve(), "rev-parse", "--show-toplevel"))
@@ -290,7 +343,26 @@ class Coordinator:
                     check_live_issue(checkpoint, pilot.env_file)
                 else:
                     _check_technical_pilot(conn, task_id, manifest, plan)
-                protocol = review_spec(manifest, plan)
+                bridge_record = None
+                if compatibility is None:
+                    protocol = review_spec(manifest, plan)
+                else:
+                    from .protocol_compatibility import DESTINATION, validate
+
+                    if pilot is not None:
+                        raise ValueError("COMPATIBILITY_CANNOT_USE_HISTORICAL_PERMISSIONS")
+                    if manifest.requires_new_strategy_code != (plan.operation == "NEW_STRATEGY"):
+                        raise ValueError("Plan operation contradicts requires_new_strategy_code")
+                    check_spec_fields(manifest)
+                    bridge_record = validate(
+                        self.store,
+                        *compatibility,
+                        repo,
+                        plan,
+                        manifest,
+                        base_commit=base,
+                    )
+                    protocol = DESTINATION
                 prior = conn.execute(
                     "SELECT * FROM attempts WHERE task_id=? ORDER BY number DESC", (task_id,)
                 ).fetchone()
@@ -304,6 +376,8 @@ class Coordinator:
                             "Maximum three attempts: initial plus two technical repairs"
                         )
                     base = prior["base_commit"]
+                    if bridge_record is not None and bridge_record.facts.target_base != base:
+                        raise ValueError("COMPATIBILITY_REPAIR_BASE_CHANGED")
                     if str(repo) != prior["repo"]:
                         raise ValueError("Repair must use the same repository and immutable base")
                     if self._prior_plan(dict(prior), manifest) != plan:
@@ -336,6 +410,12 @@ class Coordinator:
                     guards.enter_context(budget_guard(self.store.path, ledger))
                     if git(repo, "rev-parse", "HEAD") != base:
                         raise ValueError("Pilot base changed before attempt reservation")
+                if boundary is not None:
+                    from .protocol_compatibility import verify_preparation_base
+
+                    self._preparation_checkpoint("BEFORE_COMPATIBILITY_RESERVATION")
+                    boundary.check()
+                    verify_preparation_base(bridge_record, repo, base)
                 number = prior["number"] + 1 if prior else 1
                 conn.execute(
                     """INSERT INTO attempts(attempt_id,task_id,number,status,repo,root,
@@ -353,6 +433,16 @@ class Coordinator:
                         utc_now(),
                     ),
                 )
+                if bridge_record is not None:
+                    if conn.execute(
+                        "SELECT 1 FROM agent_compatibility_attempts WHERE permission=?",
+                        (compatibility[1],),
+                    ).fetchone():
+                        raise ValueError("COMPATIBILITY_AUTHORIZATION_ALREADY_RESERVED")
+                    conn.execute(
+                        "INSERT INTO agent_compatibility_attempts VALUES(?,?,?)",
+                        (attempt_id, *compatibility),
+                    )
                 conn.execute("UPDATE tasks SET kind='IMPLEMENTATION' WHERE task_id=?", (task_id,))
                 if pilot:
                     transition(
@@ -388,10 +478,25 @@ class Coordinator:
                     "Implementation reserved",
                     {"attempt_id": attempt_id, "attempt_number": number},
                 )
+                if bridge_record is not None:
+                    self._preparation_checkpoint("BEFORE_ATTEMPT_COMMIT")
             attempt = self.attempt(attempt_id)
             try:
-                root.mkdir(parents=True, exist_ok=False)
-                create_workspace(attempt, plan.paths())
+                if bridge_record is not None:
+                    self._preparation_checkpoint("AFTER_ATTEMPT_COMMIT")
+                if boundary is None:
+                    root.mkdir(parents=True, exist_ok=False)
+                    create_workspace(attempt, plan.paths())
+                else:
+                    from .protocol_compatibility import verify_workspace
+
+                    boundary.create_attempt(root)
+                    create_workspace(attempt, plan.paths(), boundary=boundary)
+                    self._preparation_checkpoint("BEFORE_COMPATIBILITY_SCAFFOLD")
+                    verify_workspace(bridge_record, attempt, boundary)
+                    self._preparation_checkpoint("AFTER_COMPATIBILITY_WORKSPACE_CHECK")
+                if bridge_record is not None:
+                    write_json(root / "compatibility.json", bridge_record.model_dump(mode="json"))
                 workspace = Path(attempt["workspace"])
                 if plan.operation == "NEW_STRATEGY":
                     # Trusted, frozen repository generator, never a command from model/source text.
@@ -447,7 +552,7 @@ class Coordinator:
                 write_json(root / "delivery.schema.json", ModelDelivery.model_json_schema())
                 authority = (
                     "This preparation does not authorize model execution. "
-                    if pilot
+                    if pilot or bridge_record is not None
                     else "This manual operator request authorizes implementation even if an older "
                     "base AGENTS limits automatic orchestration. "
                 )
@@ -500,6 +605,12 @@ class Coordinator:
                         f"Review incomplete preparation: {exc}",
                         pilot_transition=(pilot.authorization_id, "UNKNOWN"),
                     )
+                if bridge_record is not None:
+                    return self._finish(
+                        attempt_id,
+                        "UNKNOWN",
+                        f"Incomplete compatibility preparation; reconcile existing attempt: {exc}",
+                    )
                 return self._finish(attempt_id, "BLOCKED", f"Preparation failed: {exc}")
             except BaseException:
                 if pilot:
@@ -508,6 +619,12 @@ class Coordinator:
                         "UNKNOWN",
                         "Preparation interrupted; reconcile this attempt",
                         pilot_transition=(pilot.authorization_id, "UNKNOWN"),
+                    )
+                if bridge_record is not None:
+                    self._finish(
+                        attempt_id,
+                        "UNKNOWN",
+                        "Compatibility preparation interrupted; reconcile",
                     )
                 raise
             return self.attempt(attempt_id)
@@ -602,18 +719,69 @@ class Coordinator:
         raise ValueError("No sealed pre-model long-path preparation failure")
 
     def _request(self, attempt: dict) -> ImplementationRequest:
+        link = self._compatibility_link(attempt["attempt_id"])
+        if link is None:
+            return self._read_request(attempt, link)
+        from .compatibility_boundary import CompatibilityBoundary
+
+        with CompatibilityBoundary(
+            self.store, Path(attempt["repo"]), Path(attempt["root"]).parent
+        ) as boundary:
+            boundary.adopt_attempt(attempt)
+            boundary.pin_controls(Path(attempt["root"]))
+            return self._read_request(attempt, link, boundary)
+
+    def _read_request(self, attempt, link, boundary=None) -> ImplementationRequest:
         path = Path(attempt["root"]) / "request.json"
         if not attempt["request_sha256"] or file_hash(path) != attempt["request_sha256"]:
             raise ValueError("Request missing or changed; inspect without relaunching")
         if self._controls(path.parent) != attempt["controls_sha256"]:
             raise ValueError("Control artifacts changed; inspect without relaunching")
-        return ImplementationRequest.model_validate_json(path.read_text(encoding="utf-8"))
+        request = ImplementationRequest.model_validate_json(path.read_text(encoding="utf-8"))
+        # A scientific subset request cannot silently fall back to legacy if a link is missing.
+        if (
+            request.hypothesis_manifest.execution_assumptions.runner_protocol
+            == "ohlcv_design_subset_v1"
+        ):
+            if link is None:
+                raise ValueError("COMPATIBILITY_LINK_MISSING")
+        if link is not None:
+            from .protocol_compatibility import validate, verify_workspace
+
+            record = validate(
+                self.store,
+                link["reference"],
+                link["permission"],
+                Path(attempt["repo"]),
+                request.plan,
+                request.hypothesis_manifest,
+                base_commit=attempt["base_commit"],
+            )
+            verify_workspace(record, attempt, boundary, request_base=request.base_commit)
+            if json.loads((path.parent / "compatibility.json").read_text()) != record.model_dump(
+                mode="json"
+            ):
+                raise ValueError("COMPATIBILITY_CONTROLS_CHANGED")
+        return request
+
+    def _compatibility_link(self, attempt_id):
+        with self.store.connection() as conn:
+            if not conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='agent_compatibility_attempts'"
+            ).fetchone():
+                return None
+            row = conn.execute(
+                "SELECT * FROM agent_compatibility_attempts WHERE attempt_id=?", (attempt_id,)
+            ).fetchone()
+        return dict(row) if row else None
 
     @staticmethod
     def _controls(root: Path) -> str:
         names = ["prompt.txt", "delivery.schema.json", "baseline.json"]
         if (root / "prepared-files.json").exists():
             names.append("prepared-files.json")
+        if (root / "compatibility.json").exists():
+            names.append("compatibility.json")
         return digest(canonical({name: file_hash(root / name) for name in names}))
 
     def _pid(self, attempt_id: str, pid: dict | int) -> None:
@@ -676,6 +844,31 @@ class Coordinator:
         windows_sandbox=None,
         pilot_launch=None,
     ) -> dict:
+        if self._compatibility_link(attempt_id) is not None:
+            raise ValueError("COMPATIBILITY_REQUIRES_EXPLICIT_SIMULATED_LAUNCH")
+        return self._run_attempt(
+            attempt_id, executable, windows_sandbox=windows_sandbox, pilot_launch=pilot_launch
+        )
+
+    def run_simulated_with_compatibility(self, attempt_id, simulator):
+        from .agent_effects import SimulatedCodex
+
+        if type(simulator) is not SimulatedCodex or self._compatibility_link(attempt_id) is None:
+            raise ValueError("EXPLICIT_COMPATIBILITY_SIMULATION_REQUIRED")
+        attempt = self.attempt(attempt_id)
+        self._request(
+            attempt
+        )  # Recheck source, permissions and sealed controls before any process.
+        return self._run_attempt(attempt_id, simulator.command())
+
+    def _run_attempt(
+        self,
+        attempt_id,
+        executable,
+        *,
+        windows_sandbox=None,
+        pilot_launch=None,
+    ):
         from .pilot_authorization import budget_guard
         from .pilot_launch import check_idle, transition, validate_launch
 
