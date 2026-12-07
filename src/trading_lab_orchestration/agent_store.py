@@ -69,7 +69,7 @@ class SimulationWorkspace:
         install(queue)
         return cls(root)
 
-    def __init__(self, root):
+    def __init__(self, root, *, admission_copy=False):
         self.root = safe_path(root, root)
         marker = safe_path(self.root, self.root / "simulation.json")
         data = parse(marker.read_bytes())
@@ -79,8 +79,39 @@ class SimulationWorkspace:
         self.queue = existing(self.root, self.root / "control/coordinator.sqlite3")
         self.ledger = existing(self.root, self.root / "accounting/global-api.sqlite3")
         with self.queue.connection() as c:
-            if c.execute("SELECT version FROM agent_extension").fetchall()[0][0] != EXTENSION:
+            versions = [r[0] for r in c.execute("SELECT version FROM agent_extension")]
+            expected = "TLAgents.coordination/1.2" if admission_copy else EXTENSION
+            if versions != [expected]:
                 raise ValueError("SIMULATION_EXTENSION_UNKNOWN")
+            if admission_copy:
+                from .research_budget_guard import copy_binding, verify_ledger
+
+                if c.execute("SELECT copy_binding FROM agent_extension").fetchone()[0] != (
+                    copy_binding(self)
+                ):
+                    raise ValueError("ADMISSION_COPY_IDENTITY_MISMATCH")
+        if admission_copy:
+            with self.ledger.connection() as c:
+                names = {
+                    row[0]
+                    for row in c.execute("SELECT name FROM sqlite_master WHERE type='trigger'")
+                }
+                if (
+                    not {
+                        "admission_global_incident",
+                        "admission_quote_required",
+                        "admission_immutable",
+                        "admission_charge_delete",
+                        "admission_settlement",
+                    }
+                    <= names
+                    or not c.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' "
+                        "AND name='admission_incidents'"
+                    ).fetchone()
+                ):
+                    raise ValueError("ADMISSION_COPY_INCOMPLETE")
+                verify_ledger(c, self)
 
     def check(self):
         for path in (self.queue.path, self.ledger.path):
@@ -174,6 +205,11 @@ def install(store):
 
 
 class AgentJournal:
+    def offline_admission(self, *, known_credentials=()):
+        from .admission_phases import OfflineAdmission
+
+        return OfflineAdmission(self, known_credentials=known_credentials)
+
     def __init__(self, workspace):
         if type(workspace) is not SimulationWorkspace:
             raise TypeError("EXPLICIT_SIMULATION_WORKSPACE_REQUIRED")
@@ -231,7 +267,8 @@ class AgentJournal:
         ref = "review_" + uuid4().hex
         with self.store.transaction() as c:
             c.execute(
-                "INSERT INTO agent_permissions VALUES(?,?,?,?,?,'SIMULATED_ONLY',?)",
+                """INSERT INTO agent_permissions(reference,request_id,scope,binding_sha,actor,
+                mode,created) VALUES(?,?,?,?,?,'SIMULATED_ONLY',?)""",
                 (ref, request_id, scope, binding_sha, actor, utc_now()),
             )
         return ref
@@ -291,6 +328,14 @@ class AgentJournal:
         digest = sha(encoded.encode())
         key = sha(canonical([EXTENSION, request_id, stage, revision]).encode())
         with self.store.transaction() as c:
+            if c.execute(
+                """SELECT 1 FROM agent_operations AS root JOIN agent_permissions AS permission
+                ON permission.reference=root.permission
+                WHERE root.request_id=? AND root.stage='RESEARCH' AND root.revision=1
+                AND permission.mode='OPENAI_REAL_ONCE'""",
+                (request_id,),
+            ).fetchone():
+                raise ValueError("BIPHASIC_RESEARCH_REVIEW_ONLY")
             old = c.execute(
                 "SELECT * FROM agent_operations WHERE operation_key=?", (key,)
             ).fetchone()

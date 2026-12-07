@@ -4,6 +4,7 @@ import http.client
 import json
 from datetime import UTC, datetime
 from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 from uuid import uuid4
 
@@ -16,10 +17,111 @@ from .billing import (
     _usage,
     admin_evidence,
 )
+from .real_cost import DECIMAL
 from .workspaces import write_json
 
 DAY_SECONDS = 86400
 ZERO_CACHE_LINES = {"cached input", "cache writes", "cache writes - 12hr"}
+# Legacy billing exports have no decimal schema. These bounds exceed the 28
+# fractional places accepted by the offline contract, while preventing an
+# otherwise valid 4 MiB export from building multi-million-digit integers.
+MAX_BILLING_AMOUNT_CHARS = 80
+MAX_BILLING_AMOUNT_DIGITS = 64
+MAX_BILLING_AMOUNT_EXPONENT = 64
+
+
+def attribute_offline_fixture(baseline, posterior, *, model):
+    """Attribute one isolated fixture request using the legacy itemized rules.
+
+    This is pure validation of supplied snapshots. It never consults Admin APIs or
+    treats response usage as a final charge. The caller authenticates the fixture
+    scope and binds the pair to its immutable ledger call.
+    """
+    from collections import Counter
+
+    def checked(snapshot):
+        if type(snapshot) is not dict or set(snapshot) != {"usage", "costs"}:
+            raise EvidenceUnavailable("Incomplete fixture billing snapshot")
+        usage, costs = snapshot["usage"], snapshot["costs"]
+        if (
+            type(usage) is not dict
+            or set(usage)
+            != {
+                "requests",
+                "input_tokens",
+                "output_tokens",
+                "cached_input_tokens",
+                "cache_write_tokens",
+            }
+            or any(type(v) is not int or v < 0 for v in usage.values())
+        ):
+            raise EvidenceUnavailable("Invalid fixture Usage quantities")
+        if usage["cached_input_tokens"] or usage["cache_write_tokens"]:
+            raise EvidenceUnavailable("Unmapped cache billing category")
+        if type(costs) is not list or len(costs) != (2 if usage["requests"] else 0):
+            raise EvidenceUnavailable("Incomplete itemized fixture Costs")
+        expected = {"input_tokens", "output_tokens"}
+        if costs and {row.get("category") for row in costs if type(row) is dict} != expected:
+            raise EvidenceUnavailable("Unknown or duplicate fixture Costs category")
+        rows = []
+        exact = {}
+        for row in costs:
+            if type(row) is not dict or set(row) != {
+                "category",
+                "quantity",
+                "amount_usd",
+                "currency",
+            }:
+                raise EvidenceUnavailable("Invalid fixture Costs line")
+            if row["currency"] != "USD" or type(row["quantity"]) is not int:
+                raise EvidenceUnavailable("Incompatible fixture billing currency or quantity")
+            if type(row["amount_usd"]) is not str:
+                raise EvidenceUnavailable("Invalid fixture monetary representation")
+            if len(row["amount_usd"]) > 35 or not DECIMAL.fullmatch(row["amount_usd"]):
+                raise EvidenceUnavailable("Invalid fixture monetary representation")
+            exact[row["category"].removesuffix("_tokens")] = Fraction(row["amount_usd"])
+            rows.append(
+                {
+                    "line_item": f"{model}, {row['category'].removesuffix('_tokens')}",
+                    "quantity_unit": "tokens",
+                    "quantity": row["quantity"],
+                    "amount_value": row["amount_usd"],
+                    "amount_currency": "usd",
+                }
+            )
+        counts = Counter(
+            {
+                ((model, "default"), "num_model_requests"): usage["requests"],
+                ((model, "default"), "input_tokens"): usage["input_tokens"],
+                ((model, "default"), "output_tokens"): usage["output_tokens"],
+            }
+        )
+        # _itemized is the existing strict uncached Standard mapping. It rejects
+        # missing quantities, extra categories and nonpositive billed quantities.
+        return usage, _itemized(rows, counts) if costs else {}, exact
+
+    old_usage, old_costs, old_exact = checked(baseline)
+    new_usage, new_costs, new_exact = checked(posterior)
+    if (
+        new_usage["requests"] - old_usage["requests"] != 1
+        or new_usage["input_tokens"] < old_usage["input_tokens"]
+        or new_usage["output_tokens"] < old_usage["output_tokens"]
+    ):
+        raise EvidenceUnavailable("Billing pair does not isolate one request")
+    delta = {name: new_usage[name] - old_usage[name] for name in ("input_tokens", "output_tokens")}
+    if not all(delta.values()):
+        raise EvidenceUnavailable("Missing billed input or output quantities")
+    _delta(old_costs, new_costs, model)
+    amount = sum(
+        (
+            new_exact.get(k, Fraction(0)) - old_exact.get(k, Fraction(0))
+            for k in ("input", "output")
+        ),
+        Fraction(0),
+    )
+    if amount <= 0:
+        raise EvidenceUnavailable("No positive attributable billed difference")
+    return amount, delta
 
 
 def _day(timestamp):
@@ -105,7 +207,11 @@ def _itemized(costs, usage):
             raise EvidenceUnavailable("Duplicate billing line item")
         seen.add(key)
         quantity = _number(row.get("quantity"))
-        amount = _number(row.get("amount_value"))
+        raw_amount = str(row.get("amount_value"))
+        if len(raw_amount) > MAX_BILLING_AMOUNT_CHARS:
+            raise EvidenceUnavailable("Billing amount representation exceeds limit")
+        amount = _number(raw_amount)
+        _bounded_amount_parts(amount)
         if (
             direction in ZERO_CACHE_LINES
             and quantity == amount == 0
@@ -127,6 +233,33 @@ def _itemized(costs, usage):
     return result
 
 
+def _bounded_amount_parts(amount):
+    parts = amount.as_tuple()
+    if (
+        not amount.is_finite()
+        or len(parts.digits) > MAX_BILLING_AMOUNT_DIGITS
+        or abs(parts.exponent) > MAX_BILLING_AMOUNT_EXPONENT
+    ):
+        raise EvidenceUnavailable("Billing amount representation exceeds limit")
+    return parts
+
+
+def _scaled_amount(amount, count):
+    """Canonical coefficient/exponent of a bounded product, without rounding."""
+    parts = _bounded_amount_parts(amount)
+    coefficient = 0
+    for digit in parts.digits:
+        coefficient = coefficient * 10 + digit
+    coefficient *= int(count)
+    if coefficient == 0:
+        return 0, 0
+    exponent = parts.exponent
+    while coefficient % 10 == 0:
+        coefficient //= 10
+        exponent += 1
+    return coefficient, exponent
+
+
 def _delta(prior, current, model):
     amount = Decimal(0)
     for key in prior.keys() | current.keys():
@@ -137,7 +270,10 @@ def _delta(prior, current, model):
         if (
             new_count < old_count
             or new_cost < old_cost
-            or (old_count and old_cost * new_count != new_cost * old_count)
+            or (
+                old_count
+                and _scaled_amount(old_cost, new_count) != _scaled_amount(new_cost, old_count)
+            )
         ):
             raise EvidenceUnavailable("Billing rate or coverage changed between snapshots")
         amount += new_cost - old_cost

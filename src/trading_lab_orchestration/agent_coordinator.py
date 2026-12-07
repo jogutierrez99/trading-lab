@@ -692,10 +692,87 @@ class AgentCoordinator:
 
         return research_openai_offline(self, request_id, permission, provider, quote=quote)
 
+    def prepare_biphasic_research(self, request_id, *, max_output_tokens, known_credentials=()):
+        from .research_biphasic import prepare
+
+        return prepare(self, request_id, max_output_tokens, known_credentials)
+
+    def count_research_offline(self, request_id, permission, transport, *, known_credentials=()):
+        from .research_biphasic import count
+
+        return count(self, request_id, permission, transport, known_credentials)
+
+    def generate_research_offline(
+        self,
+        request_id,
+        permission,
+        bound,
+        transport,
+        *,
+        known_credentials=(),
+    ):
+        from .research_biphasic import generate
+
+        return generate(self, request_id, permission, bound, transport, known_credentials)
+
+    def reconcile_research_offline(
+        self, request_id, invoice_bytes, invoice_sha, *, known_credentials=(), checkpoint=None
+    ):
+        """Explicit host action using only an independent disposable billing pair."""
+        from .real_permits import SlotBinding
+        from .research_budget_guard import verify_ledger
+
+        self._request(request_id)
+        with self.workspace.queue.connection() as conn:
+            row = conn.execute(
+                "SELECT origin_key FROM agent_requests WHERE request_id=?", (request_id,)
+            ).fetchone()
+            if not row:
+                raise ValueError("REQUEST_MISSING_OR_CORRUPT")
+            slot = SlotBinding(
+                request_id=request_id,
+                origin_key=row["origin_key"],
+                stage="RESEARCH",
+                revision=1,
+                slot_key=binding(["TLAgents.coordination/1.1", request_id, "RESEARCH", 1]),
+                agent_id="quant_researcher_v1",
+            )
+        with self.workspace.ledger.connection() as ledger:
+            verify_ledger(ledger, self.workspace)
+        host = self.journal.offline_admission(known_credentials=known_credentials)
+        status = host.settle_fixture(slot, invoice_bytes, invoice_sha, checkpoint=checkpoint)
+        receipt = (
+            host.economic_receipt(slot)
+            if status in ("SETTLED", "REAL_COST_BOUND_EXCEEDED")
+            else None
+        )
+        return {"status": status, "receipt": receipt}
+
+    def recover_research_reservation_offline(self, request_id):
+        """Explicit reconciliation of an orphan ledger binding; never dispatches."""
+        from .real_permits import SlotBinding
+
+        self._request(request_id)
+        with self.workspace.queue.connection() as conn:
+            origin = conn.execute(
+                "SELECT origin_key FROM agent_requests WHERE request_id=?", (request_id,)
+            ).fetchone()[0]
+        slot = SlotBinding(
+            request_id=request_id,
+            origin_key=origin,
+            stage="RESEARCH",
+            revision=1,
+            slot_key=binding(["TLAgents.coordination/1.1", request_id, "RESEARCH", 1]),
+            agent_id="quant_researcher_v1",
+        )
+        return self.journal.offline_admission().recover_reserved_binding(slot)
+
     def design_binding(self, request_id, candidate_id, capabilities):
         row = self.journal.operation(request_id, "RESEARCH")
         if not row or row["status"] != "COMPLETE":
             raise ValueError("RESEARCH_NOT_COMPLETE")
+        if parse(row["input_json"]).get("protocol") == "TLAgents.RealResearchAdmission/1.1":
+            raise ValueError("BIPHASIC_RESEARCH_REVIEW_ONLY")
         result = parse(row["result_json"])
         if result["hypothesis"]["status"] != "HYPOTHESIS_PROPOSED":
             raise ValueError("HYPOTHESIS_NOT_REVIEWABLE")
@@ -842,6 +919,25 @@ class AgentCoordinator:
 
     def close(self, request_id):
         self._request(request_id)
+        with self.workspace.queue.connection() as conn:
+            real = conn.execute(
+                "SELECT 1 FROM agent_operations WHERE request_id=? AND input_json LIKE ?",
+                (request_id, '%"protocol":"TLAgents.RealResearchAdmission/1.1"%'),
+            ).fetchone()
+        if real:
+            from .research_budget_guard import verify_ledger
+
+            with self.workspace.ledger.connection() as conn:
+                verify_ledger(conn, self.workspace)
+                if (
+                    conn.execute(
+                        """SELECT 1 FROM api_calls WHERE admission_quote IS NOT NULL
+                    AND (status!='SETTLED' OR actual_cents>reserved_cents)"""
+                    ).fetchone()
+                    or conn.execute("SELECT 1 FROM admission_incidents").fetchone()
+                ):
+                    raise ValueError("REAL_RESEARCH_FINANCIAL_INCIDENT")
+            raise ValueError("BIPHASIC_RESEARCH_REVIEW_ONLY")
         self.budget.clear()
         research = self.journal.operation(request_id, "RESEARCH")
         audit = self.journal.operation(request_id, "AUDIT")

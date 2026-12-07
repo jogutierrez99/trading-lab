@@ -81,6 +81,8 @@ class Budget:
             return self._available(conn, self.month())
 
     def reserve(self, provider, purpose, maximum_cents, *, once=False):
+        if isinstance(purpose, str) and purpose.startswith("TLAgents.real-research/1.0:"):
+            raise ValueError("TYPED_ADMISSION_RESERVATION_REQUIRED")
         if (
             not provider
             or not purpose
@@ -119,6 +121,8 @@ class Budget:
                     raise ValueError("Call changed since billing evidence was checked")
             if not row or row["status"] == "SETTLED":
                 raise ValueError("Unknown or already settled call")
+            if row["purpose"].startswith("TLAgents.real-research/1.0:"):
+                raise ValueError("TYPED_ADMISSION_SETTLEMENT_REQUIRED")
             if actual_cents is not None and row["purpose"].startswith(
                 ("openai-audit-v1:", "openai-research-v1:")
             ):

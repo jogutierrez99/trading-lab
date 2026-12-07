@@ -317,6 +317,10 @@ class OpenAIResearcherProvider:
         except OSError:
             self._observation["state"] = "UNKNOWN_TRANSPORT"
             raise ResearchError("OPENAI_TRANSPORT_UNCERTAIN") from None
+        return self._decode_response(status, raw)
+
+    def _decode_response(self, status, raw, *, check_private_value=None):
+        private = check_private_value or self.check_private_value
         self._observation["state"] = "RESPONSE_RECEIVED"
         self._observation["http_status"] = status
         if status != 200:
@@ -327,11 +331,13 @@ class OpenAIResearcherProvider:
         if type(raw) is not bytes or len(raw) > ENVELOPE_LIMIT:
             raise ResearchError("OPENAI_RESPONSE_LIMIT")
         self.check_private_bytes(raw)
+        if check_private_value is not None:
+            private(raw.decode("utf-8"))
         self._observation["envelope_sha256"] = sha(raw)
         try:
             response = parse(raw)
             # Check before assigning any decoded field to persistent observations.
-            self.check_private_value(response)
+            private(response)
             if not isinstance(response, dict):
                 raise ValueError()
             if (
@@ -365,7 +371,7 @@ class OpenAIResearcherProvider:
             parsed = decode(proposal, ResearchHypothesis, OUTPUT_LIMIT)
             # output_text is itself a recognised JSON contract, not an opaque
             # string. An inner Unicode escape becomes visible only at this layer.
-            self.check_private_value(parsed.model_dump(mode="json"))
+            private(parsed.model_dump(mode="json"))
             if public_data(parsed.model_dump(mode="json")) != parsed.model_dump(mode="json"):
                 raise ResearchError("PRIVATE_RESPONSE_CONTEXT")
             usage = response.get("usage")

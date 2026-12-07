@@ -1,6 +1,6 @@
 # Estado actual del Trading Lab
 
-## Estado vigente — 30/11/2026
+## Estado vigente — 01/12/2026
 
 Coordinador Multiagente V1 integrado por [PR #13](https://github.com/jogutierrez99/trading-lab/pull/13)
 en `f59eaf14e49403c47376fc954272662f4ccf0336`. La auditoría global R4 fue favorable
@@ -8,9 +8,23 @@ en alcance simulado: 1.014 pruebas seleccionadas PASS y una carrera real adicion
 PASS por separado; no toda la suite. C15 conserva cuatro ensayos nativos pendientes.
 Sin CI acreditada ni activación de servicios por el merge.
 
-[5.9C-A](agents/researcher-openai-adapter-v1.md): desarrollo local de la frontera
-Responses para el Investigador, configuración explícita y pruebas offline. Pendiente
-de revisión; integración/admisión de IA real y piloto 5.9C-B todavía bloqueados.
+[5.9C-A](agents/researcher-openai-adapter-v1.md) quedó integrado por el PR #14 en
+`c328acf758e99cd4813fee58d307b3375ef7414f`. B1-A incorpora localmente permisos
+separados para COUNT y GENERATE, la cota racional D1 y eventos durables del Journal.
+La extensión 1.2 se prepara explícitamente en una copia desechable del Store v7.
+El único slot RESEARCH conserva la identidad de coordinación 1.1. El transporte
+real continúa bloqueado. La prueba económica utiliza exclusivamente cargos de fixture.
+El circuito local B1-B ejecuta COUNT y GENERATE de fixture bajo permisos
+independientes. El Investigador valida la hipótesis dentro del mismo slot RESEARCH
+y el Journal recupera el resultado. Una reserva con posible envío conserva el
+cargo UNKNOWN y el expediente queda en revisión. B1-C añade conciliación local
+mediante una pareja Usage/Costs cerrada, baseline congelado, ámbito exclusivo de
+fixture y vínculo exacto al call_id, permiso, CountProof y CostBound. Una prueba
+atribuible registra SETTLED sin cambiar la hipótesis; una prueba incompleta deja
+UNKNOWN y la reserva. El exceso conserva el cargo verdadero y bloquea reservas
+posteriores, incluso tras reinicio. El recibo económico se puede recuperar desde
+el asiento canónico si se interrumpe el cierre del Journal. Esta evidencia no es
+facturación de OpenAI ni acredita una futura llamada real.
 No se reutilizan permisos o precios sintéticos para llamadas reales. Flujos 1/2
 todavía no conectados; sin scheduling, Telegram, backtests automáticos o trading.
 
