@@ -107,6 +107,15 @@ class QuantResearcher:
         self._catalogue, self._provider, self._book = catalogue, provider, receipts
         self._gate = SimulationGate.model_validate((gate or SimulationGate()).model_dump())
 
+    @staticmethod
+    def validate_response(raw, request, capture):
+        proposal = decode(raw, ResearchHypothesis, OUTPUT_LIMIT)
+        payload = proposal.model_dump(mode="json")
+        if public_data(payload) != payload:
+            raise ResearchError("PRIVATE_RESPONSE_CONTEXT")
+        validate_proposal(proposal, request, capture)
+        return proposal
+
     def _finish(self, entry, result):
         if type(self._provider) is OpenAIResearcherProvider:
             observed = next(
@@ -231,12 +240,7 @@ class QuantResearcher:
                     if type(raw) is not bytes:
                         raise ResearchError("RESPONSE_INVALID")
                     entry.response_bytes = raw
-                    proposal = decode(raw, ResearchHypothesis, OUTPUT_LIMIT)
-                    if public_data(proposal.model_dump(mode="json")) != proposal.model_dump(
-                        mode="json"
-                    ):
-                        raise ResearchError("PRIVATE_RESPONSE_CONTEXT")
-                    validate_proposal(proposal, request, capture)
+                    proposal = self.validate_response(raw, request, capture)
                     result = self._result(
                         "COMPLETE",
                         None,
