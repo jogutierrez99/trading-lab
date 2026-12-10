@@ -140,7 +140,7 @@ def existing(root, path):
     return store
 
 
-def install(store):
+def install(store, *, operational=False):
     """Add pre-admission tables transactionally; preserve core schema version 7."""
     with store.transaction() as c:
         if c.execute("PRAGMA user_version").fetchone()[0] != 7:
@@ -152,10 +152,30 @@ def install(store):
             """CREATE TABLE agent_requests(
                 request_id TEXT PRIMARY KEY, origin_key TEXT NOT NULL UNIQUE,
                 admission_sha TEXT NOT NULL, payload TEXT NOT NULL, created TEXT NOT NULL)""",
-            """CREATE TABLE agent_permissions(
+            (
+                """CREATE TABLE agent_permissions(
                 reference TEXT PRIMARY KEY, request_id TEXT NOT NULL REFERENCES agent_requests,
                 scope TEXT NOT NULL, binding_sha TEXT NOT NULL, actor TEXT NOT NULL,
-                mode TEXT NOT NULL CHECK(mode='SIMULATED_ONLY'), created TEXT NOT NULL)""",
+                mode TEXT NOT NULL CHECK(mode IN ('SIMULATED_ONLY','OPERATIONAL_PREPARE')),
+                created TEXT NOT NULL, permit_kind TEXT, permit_json TEXT, permit_sha TEXT,
+                parent_permission_ref TEXT REFERENCES agent_permissions(reference),
+                source TEXT, host_evidence_sha TEXT,
+                CHECK((mode='SIMULATED_ONLY' AND permit_kind IS NULL AND permit_json IS NULL
+                    AND permit_sha IS NULL AND parent_permission_ref IS NULL AND source IS NULL
+                    AND host_evidence_sha IS NULL)
+                 OR (mode='OPERATIONAL_PREPARE' AND scope='RESEARCH'
+                    AND permit_kind IN ('COUNT_ONLY','GENERATE_ONCE')
+                    AND permit_json IS NOT NULL AND permit_sha IS NOT NULL
+                    AND source IN ('HOST_REVIEWED_REAL','SYNTHETIC_TEST')
+                    AND host_evidence_sha IS NOT NULL
+                    AND ((permit_kind='COUNT_ONLY' AND parent_permission_ref IS NULL)
+                     OR (permit_kind='GENERATE_ONCE' AND parent_permission_ref IS NOT NULL)))))"""
+                if operational
+                else """CREATE TABLE agent_permissions(
+                reference TEXT PRIMARY KEY, request_id TEXT NOT NULL REFERENCES agent_requests,
+                scope TEXT NOT NULL, binding_sha TEXT NOT NULL, actor TEXT NOT NULL,
+                mode TEXT NOT NULL CHECK(mode='SIMULATED_ONLY'), created TEXT NOT NULL)"""
+            ),
             """CREATE TABLE agent_operations(
                 operation_key TEXT PRIMARY KEY, request_id TEXT NOT NULL REFERENCES agent_requests,
                 stage TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 3),
@@ -205,17 +225,125 @@ def install(store):
 
 
 class AgentJournal:
+    def admit_operational_request(self, request_id, origin_key, *, body_sha, context_sha):
+        from .operational_workspace import OperationalWorkspace
+
+        if type(self.workspace) is not OperationalWorkspace:
+            raise ValueError("OPERATIONAL_WORKSPACE_REQUIRED")
+        if not all(
+            type(value) is str and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+            for value in (body_sha, context_sha)
+        ):
+            raise ValueError("OPERATIONAL_REFERENCE_INVALID")
+        return self.admit(
+            request_id,
+            origin_key,
+            {
+                "kind": "OPERATIONAL_RESEARCH_REFERENCE",
+                "body_sha": body_sha,
+                "context_sha": context_sha,
+            },
+        )
+
+    def operational_authority(self, *, host_verifier):
+        from .operational_authority import OperationalAuthority
+
+        return OperationalAuthority(self, host_verifier=host_verifier)
+
     def offline_admission(self, *, known_credentials=()):
+        self._simulation_only()
         from .admission_phases import OfflineAdmission
 
         return OfflineAdmission(self, known_credentials=known_credentials)
 
     def __init__(self, workspace):
-        if type(workspace) is not SimulationWorkspace:
-            raise TypeError("EXPLICIT_SIMULATION_WORKSPACE_REQUIRED")
+        from .operational_workspace import OperationalWorkspace
+
+        if type(workspace) not in (SimulationWorkspace, OperationalWorkspace):
+            raise TypeError("EXPLICIT_AGENT_WORKSPACE_REQUIRED")
+        workspace.check()
         self.workspace, self.store = workspace, workspace.queue
 
+    def _simulation_only(self):
+        if type(self.workspace) is not SimulationWorkspace:
+            raise ValueError("OPERATIONAL_DISPATCH_AND_PERMITS_CLOSED")
+
+    def record_local_intent(self, request_id, attempt_id, payload):
+        """Durable local-only intent. No capability, permission or transport."""
+        from .operational_workspace import IDENTITY, OperationalWorkspace
+
+        if type(self.workspace) is not OperationalWorkspace:
+            raise ValueError("OPERATIONAL_WORKSPACE_REQUIRED")
+        self.workspace.check()
+        if type(attempt_id) is not str or not IDENTITY.fullmatch(attempt_id):
+            raise ValueError("OPERATIONAL_ATTEMPT_ID_INVALID")
+        if payload != {"kind": "SYNTHETIC_LOCAL_INTENT"}:
+            raise ValueError("OPERATIONAL_LOCAL_INTENT_ONLY")
+        encoded = canonical(payload)
+        if len(encoded.encode()) > 65536:
+            raise ValueError("OPERATIONAL_INTENT_LIMIT")
+        digest = sha(encoded.encode())
+        with self.store.transaction() as conn:
+            if not conn.execute(
+                "SELECT 1 FROM agent_requests WHERE request_id=?", (request_id,)
+            ).fetchone():
+                raise ValueError("OPERATIONAL_REQUEST_REQUIRED")
+            old = conn.execute(
+                "SELECT request_id,payload,payload_sha FROM operational_intents WHERE attempt_id=?",
+                (attempt_id,),
+            ).fetchone()
+            if old:
+                if tuple(old) != (request_id, encoded, digest):
+                    raise ValueError("OPERATIONAL_ATTEMPT_CONFLICT")
+                return False
+            conn.execute(
+                "INSERT INTO operational_intents VALUES(?,?,?,?,'INTENT',?)",
+                (attempt_id, request_id, encoded, digest, utc_now()),
+            )
+            self.event(
+                conn,
+                request_id,
+                {
+                    "kind": "OPERATIONAL_LOCAL_INTENT",
+                    "attempt_id": attempt_id,
+                    "payload_sha": digest,
+                    "dispatch": "CLOSED",
+                },
+            )
+        return True
+
+    def local_intent(self, attempt_id):
+        from .operational_workspace import OperationalWorkspace
+
+        if type(self.workspace) is not OperationalWorkspace:
+            raise ValueError("OPERATIONAL_WORKSPACE_REQUIRED")
+        self.workspace.check()
+        with self.store.connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM operational_intents WHERE attempt_id=?", (attempt_id,)
+            ).fetchone()
+        if row and sha(row["payload"].encode()) != row["payload_sha"]:
+            raise ValueError("OPERATIONAL_INTENT_CORRUPT")
+        return dict(row) if row else None
+
     def admit(self, request_id, origin_key, payload):
+        from .operational_workspace import OperationalWorkspace
+
+        if type(self.workspace) is OperationalWorkspace and not (
+            payload == {"synthetic": True}
+            or (
+                type(payload) is dict
+                and set(payload) == {"kind", "body_sha", "context_sha"}
+                and payload["kind"] == "OPERATIONAL_RESEARCH_REFERENCE"
+                and all(
+                    type(payload[key]) is str
+                    and len(payload[key]) == 64
+                    and all(c in "0123456789abcdef" for c in payload[key])
+                    for key in ("body_sha", "context_sha")
+                )
+            )
+        ):
+            raise ValueError("OPERATIONAL_SYNTHETIC_PREPARATION_ONLY")
         self.workspace.check()
         encoded = canonical(payload)
         if len(encoded.encode()) > 256 * 1024:
@@ -255,6 +383,7 @@ class AgentJournal:
 
         Records design/implementation/etc SIMULATION review separately. No real permit.
         """
+        self._simulation_only()
         from pydantic import TypeAdapter
 
         from trading_lab_agents.models import ID, SHA
@@ -274,6 +403,7 @@ class AgentJournal:
         return ref
 
     def permission(self, c, ref, request_id, stage, binding):
+        self._simulation_only()
         row = c.execute("SELECT * FROM agent_permissions WHERE reference=?", (ref,)).fetchone()
         if row is None or (row["request_id"], row["scope"], row["binding_sha"], row["mode"]) != (
             request_id,
@@ -316,6 +446,7 @@ class AgentJournal:
         )
 
     def reserve(self, request_id, stage, payload, permission, binding, revision=1):
+        self._simulation_only()
         if stage not in STAGES or stage == "CLOSED":
             raise ValueError("INVALID_OPERATION_STAGE")
         if type(revision) is not int or not 1 <= revision <= (
@@ -367,6 +498,7 @@ class AgentJournal:
         return True
 
     def intent(self, request_id, stage, context, revision=1):
+        self._simulation_only()
         if type(context) is not bytes or len(context) > 65536:
             raise ValueError("STAGE_CONTEXT_LIMIT")
         with self.store.transaction() as c:
@@ -382,6 +514,7 @@ class AgentJournal:
             )
 
     def finish(self, request_id, stage, result, receipt, revision=1):
+        self._simulation_only()
         encoded, snapshot = canonical(result), canonical(receipt)
         if len(encoded.encode()) + len(snapshot.encode()) > 4 * 1024 * 1024:
             raise ValueError("STAGE_RESULT_LIMIT")
@@ -412,6 +545,7 @@ class AgentJournal:
 
     def reconcile(self, request_id, stage, permission, expected_binding, result, receipt):
         """Explicit host resolution of existing evidence, never a retry."""
+        self._simulation_only()
         encoded, snapshot = canonical(result), canonical(receipt)
         if result.get("status") not in {"COMPLETE", "BLOCKED"}:
             raise ValueError("INVALID_RECONCILIATION_RESULT")

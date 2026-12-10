@@ -43,6 +43,10 @@ class OfflineAdmission:
     """Trusted host interface attached to the existing journal on an explicit copy."""
 
     def __init__(self, journal, *, known_credentials=()):
+        from .agent_store import SimulationWorkspace
+
+        if type(journal.workspace) is not SimulationWorkspace:
+            raise ValueError("EXPLICIT_SIMULATION_WORKSPACE_REQUIRED")
         self.journal = journal
         self.workspace = journal.workspace
         self.workspace.check()
