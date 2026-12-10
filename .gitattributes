@@ -1,0 +1,2 @@
+src/trading_lab_orchestration/operational_workspace.py text eol=lf
+tests/coordinator/test_operational_workspace.py text eol=lf
