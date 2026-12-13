@@ -45,6 +45,13 @@ class AgentCoordinator:
     simulation reviews only, never historical, API or trading permits.
     """
 
+    @staticmethod
+    def design_intake(journal):
+        """B4 input admission only; no coordinator or simulation budget is created."""
+        from .design_intake import ResearchDesignIntake
+
+        return ResearchDesignIntake(journal)
+
     def __init__(self, workspace, catalogue, *, limits=None):
         self.journal = AgentJournal(workspace)
         self.workspace = workspace

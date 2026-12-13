@@ -1,6 +1,41 @@
 # Estado actual del Trading Lab
 
-## Estado vigente — 01/12/2026
+## Estado vigente — 13/12/2026
+
+[MVP-01](agents/mvp-01-design-input-admission.md): **CIERRE TÉCNICO APROBADO**,
+`TRADING_LAB_MVP_01_CLOSED_APPROVED`, fecha `2026-12-13`, autoridad Joshua.
+Implementación completada, validación funcional satisfactoria y auditoría
+independiente GUARDIAN favorable (`MVP_01_GUARDIAN_AUDIT_PASS`,
+`TRADING_LAB_MVP_01_GUARDIAN_AUDIT_001`); el Arquitecto confirmó el cierre técnico.
+La auditoría fue estática, en solo lectura, con contraste de evidencia existente,
+sin repetir pruebas; no identificó defectos materiales en el alcance autorizado.
+
+Expediente: `C:\Users\joshu\AppData\Local\TLV\MVP01\20261213T012113Z-0ba87c00`.
+**15/15 PASS, 0 fallos, 0 errores, 0 omisiones**: 14 casos MVP-01 y una regresión
+bifásica; no la suite completa. Pytest y procedimiento: código 0,
+`acceptance_criteria_met=true`, preflight nativo satisfactorio y entorno subprocess
+con lista permitida explícita de variables. Los 15 identificadores coinciden con
+JUnit; checkout preservado y manifiestos antes/después de **970 rutas idénticos**.
+
+Se acredita admisión humana persistente, vinculada por expediente/candidato/contexto/
+evidencia científica y SHA, con revalidación de identidad, contenido, hashes y vigencia,
+rechazo de decisiones ausentes/caducadas/incompatibles y recuperación idempotente
+secuencial. `DesignInput` es inerte: `INPUT_ADMITTED_NO_DISPATCH`; no ejecuta al
+Diseñador. Se conservan `BIPHASIC_RESEARCH_REVIEW_ONLY`, la separación operacional/
+simulación y las barreras B4. No autoriza presupuesto de simulación, llamadas
+operacionales, backtesting, Telegram, scheduler ni trading real.
+
+Límites aceptados: host confiable para la decisión humana; el SHA no autentica al
+operador y no se auditó autenticación externa. Sin certificación de concurrencia,
+interrupción intratransacción, atomicidad de contratos externos no examinados ni
+entrega exactamente una vez a consumidores externos. La auditoría ligera no reexaminó
+íntegramente Journal, Workspace, validadores y demás dependencias preexistentes.
+
+`MVP01-INFO-01` resuelto documentalmente: `MVP_01_ENVIRONMENT_BLOCKED` queda como
+antecedente anterior a la validación satisfactoria, no como estado vigente.
+Actualización documental autorizada. Consolidación mediante commit local pendiente
+de autorización específica; cambios no publicados ni integrados en un commit.
+**MVP-02 no iniciado y no autorizado; flujo completo hasta Telegram no acreditado.**
 
 Coordinador Multiagente V1 integrado por [PR #13](https://github.com/jogutierrez99/trading-lab/pull/13)
 en `f59eaf14e49403c47376fc954272662f4ccf0336`. La auditoría global R4 fue favorable
