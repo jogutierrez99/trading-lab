@@ -33,7 +33,7 @@ from trading_lab_catalog.verification import parse, sha
 
 from .agent_store import AgentJournal, safe_path
 from .contracts import canonical
-from .design_intake import DesignInput, ResearchDesignIntake, _events
+from .design_intake import DesignInput, DesignInputBinding, ResearchDesignIntake, _events
 from .operational_workspace import OperationalWorkspace
 from .real_permits import ID, SHA, Document, UTCText
 
@@ -308,11 +308,68 @@ class DesignExecution:
             reconciliation_required=True,
         )
 
-    def inspect(self, execution_id):
+    def inspect(self, execution_id, *, admission_connection=None):
         """Read historical evidence only. This grants no permission to dispatch."""
         self.journal.workspace.check()
+        if admission_connection is not None:
+            records = self._records(admission_connection, execution_id)
+            outcome = self._read(execution_id, records)
+            return outcome, self._admission_context(execution_id, records, outcome)
         with self.journal.store.connection() as conn:
             return self._read(execution_id, self._records(conn, execution_id))
+
+    def _admission_context(self, execution_id, records, outcome):
+        attempt = records["ATTEMPT"]
+        binding = DesignExecutionBinding.model_validate(attempt["binding"])
+        source = DesignInputBinding.model_validate(attempt["source_binding"])
+        capabilities = attempt["capabilities"]
+        if (
+            _execution_id(binding) != execution_id
+            or binding.digest() != attempt["binding_sha"]
+            or binding.workspace_sha != self.journal.workspace.identity
+            or source.digest() != binding.input_binding_sha
+            or (source.workspace_sha, source.request_id, source.candidate_id)
+            != (binding.workspace_sha, binding.request_id, binding.candidate_id)
+            or source.capabilities_sha != binding.capabilities_sha
+            or identity("DesignCapabilities", capabilities) != binding.capabilities_sha
+            or sha(bytes.fromhex(attempt["request_hex"])) != source.request_sha
+            or sha(bytes.fromhex(attempt["hypothesis_hex"])) != source.hypothesis_sha
+            or sha(bytes.fromhex(attempt["scientific_context_hex"])) != source.context_sha
+            or source.context_sha != binding.source_context_sha
+        ):
+            raise ValueError("PRE_BACKTEST_DESIGN_BINDING_INVALID")
+        if outcome["state"] == "SPECIFICATION_PREPARED":
+            intent, saved = records["INTENT"], records["RESULT"]
+            packet = parse(bytes.fromhex(intent["context_hex"]))
+            review = packet["host_review"]
+            spec = outcome["result"]["specification"]
+            receipt = outcome["result"]["receipt"]
+            if (
+                "UNKNOWN" in records
+                or saved["observed_fake_calls"] != 1
+                or sha(bytes.fromhex(intent["context_hex"])) != intent["context_sha"]
+                or saved["book"]["context_hex"] != intent["context_hex"]
+                or receipt["context_sha256"] != intent["context_sha"]
+                or sha(bytes.fromhex(saved["book"]["response_hex"])) != receipt["response_sha256"]
+                or (receipt["request_id"], receipt["candidate_id"])
+                != (binding.request_id, binding.candidate_id)
+                or packet["capabilities"] != capabilities
+                or sha(canonical(packet["catalogue"]).encode()) != binding.designer_catalogue_sha
+                or packet["catalogue"]["checkpoint"] != binding.designer_checkpoint
+                or review["execution_id"] != execution_id
+                or review["authorization_ref"] != attempt["authorization_ref"]
+                or review["source_binding_sha"] != binding.input_binding_sha
+                or review["capability_fingerprint"] != binding.capabilities_sha
+                or review["scientific_response_sha"] != source.response_sha
+                or review["request_sha256"] != source.request_sha
+                or review["hypothesis_sha256"] != source.hypothesis_sha
+                or (review["request_id"], review["candidate_id"])
+                != (binding.request_id, binding.candidate_id)
+                or (spec["request_id"], spec["research_hypothesis_id"])
+                != (binding.request_id, binding.candidate_id)
+            ):
+                raise ValueError("PRE_BACKTEST_DESIGN_PROVENANCE_INVALID")
+        return binding, capabilities
 
     def execute(self, entry, authorization_ref, capabilities, provider):
         binding, capture = self._prepare(entry, capabilities, provider)

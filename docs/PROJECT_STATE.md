@@ -2,6 +2,27 @@
 
 ## Estado vigente — 14/12/2026
 
+**MVP-02C — Validador Pre-Backtest implementado, validado y aceptado para consolidación local.**
+El Coordinador expone una admisión explícita a partir de un resultado durable del
+Diseñador identificado por `execution_id`. Comprueba el vínculo original,
+reutiliza la proyección `ohlcv_design_subset_v1` y registra la decisión y su
+motivo en el Journal existente. La admisión es exclusivamente declarativa,
+sin autorización de ejecución ni despacho de backtesting. Un diseño incierto
+requiere reconciliación y no se reinvoca. El perfil `ohlcv_design_subset_v1`
+se conserva sin ampliaciones.
+
+Joshua verificó manualmente **96 pruebas aprobadas** en PowerShell ordinario:
+12 del Validador Pre-Backtest y 84 de regresión. FORGE había superado otras dos
+comprobaciones dirigidas del puente de protocolos. GUARDIAN acreditó C01–C06
+mediante revisión estática, sin ejecutar pruebas. La evidencia aceptada no
+establece una vinculación criptográfica entre las ejecuciones históricas y los
+bytes actuales.
+
+Dictámenes: `MVP_02C_INDEPENDENT_REVIEW_PASS`,
+`NO_MANDATORY_CORRECTIONS_REMAIN` y
+`MVP_02C_FINAL_ARCHITECT_ACCEPTANCE_PASS`. La publicación permanece pendiente.
+MVP-03 es la siguiente fase y requiere autorización independiente.
+
 [MVP-02B](agents/mvp-02b-supervised-design.md): **cierre técnico limitado aprobado
 por Joshua el 2026-12-14**. Implementación completada; validación sintética externa:
 **70/70 PASS, 210/210 fases, 8/8 casos críticos**, cero fallos, errores u omisiones,
@@ -23,10 +44,10 @@ RESULT/UNKNOWN sin replay ni despacho posterior. Persistencia, idempotencia,
 concurrencia y recuperación quedan limitadas a los escenarios acreditados;
 SPECIFICATION_PREPARED exige integridad de especificación y manifiesto.
 Se conservan B4, aislamiento de workspaces e invariancia económica, sin conceder
-autoridad económica ni habilitar proveedores reales. MVP completo no operativo;
-MVP-02C/Validador Pre-Backtest no implementado ni autorizado. Sin backtesting,
-Telegram, scheduler ni trading. Consolidación Git y publicación pendientes de
-autorización independiente; esta actualización queda para revisión del Arquitecto.
+autoridad económica ni habilitar proveedores reales. El MVP completo sigue sin
+acreditarse. El operador confirmó la publicación del cierre de MVP-02B en
+`8a05c1245533794677fcc43b459bfdb8131f6537`. Sin backtesting, Telegram, scheduler ni
+trading en el alcance acreditado.
 
 `MVP02B-INFO-01` resuelto documentalmente: ENVIRONMENT_BLOCKED queda como
 antecedente histórico. Bloqueo nativo inicial (QueryDosDeviceW, WinError 5)

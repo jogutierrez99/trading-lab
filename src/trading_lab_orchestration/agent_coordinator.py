@@ -59,6 +59,13 @@ class AgentCoordinator:
 
         return DesignExecution(journal, catalogue, limits=limits)
 
+    @staticmethod
+    def pre_backtest_validation(design_execution):
+        """Explicit declarative admission and consultation over the original Journal."""
+        from .pre_backtest_validation import PreBacktestValidation
+
+        return PreBacktestValidation(design_execution)
+
     def __init__(self, workspace, catalogue, *, limits=None):
         self.journal = AgentJournal(workspace)
         self.workspace = workspace
