@@ -1,6 +1,49 @@
 # Estado actual del Trading Lab
 
-## Estado vigente — 13/12/2026
+## Estado vigente — 14/12/2026
+
+[MVP-02B](agents/mvp-02b-supervised-design.md): **cierre técnico limitado aprobado
+por Joshua el 2026-12-14**. Implementación completada; validación sintética externa:
+**70/70 PASS, 210/210 fases, 8/8 casos críticos**, cero fallos, errores u omisiones,
+pytest y procedimiento con código 0, acceptance_criteria_met=true. Distribución:
+28 MVP-02B, 15 MVP-01, 18 Diseñador legacy, 5 Coordinador y 4 barreras B4.
+Expediente: `C:\Users\joshu\AppData\Local\TLV\MVP02B\20261214T064917Z-ab9a9e01`.
+SHA-256 de pytest.log:
+`0fb080f9b6f33523ba87df49eaaea50a16788cde73b1fa17499a23fd1850a45b`.
+12/12 controles de integridad, 973 rutas fuente, 4.865 atributos Git conciliados
+y 63 archivos de evidencia identificados intactos. GUARDIAN:
+`MVP_02B_GUARDIAN_AUDIT_PASS`, auditoría
+`TRADING_LAB_MVP_02B_INDEPENDENT_AUDIT_001`, cero defectos materiales.
+Auditoría aceptada por el Arquitecto: `MVP_02B_READY_FOR_TECHNICAL_CLOSURE`;
+Joshua autorizó expresamente este cierre limitado y su actualización documental.
+
+Se acredita únicamente DesignInput revalidado → autorización DESIGN independiente
+→ ATTEMPT/INTENT durables → QuantStrategyDesigner + FakeDesignerProvider →
+RESULT/UNKNOWN sin replay ni despacho posterior. Persistencia, idempotencia,
+concurrencia y recuperación quedan limitadas a los escenarios acreditados;
+SPECIFICATION_PREPARED exige integridad de especificación y manifiesto.
+Se conservan B4, aislamiento de workspaces e invariancia económica, sin conceder
+autoridad económica ni habilitar proveedores reales. MVP completo no operativo;
+MVP-02C/Validador Pre-Backtest no implementado ni autorizado. Sin backtesting,
+Telegram, scheduler ni trading. Consolidación Git y publicación pendientes de
+autorización independiente; esta actualización queda para revisión del Arquitecto.
+
+`MVP02B-INFO-01` resuelto documentalmente: ENVIRONMENT_BLOCKED queda como
+antecedente histórico. Bloqueo nativo inicial (QueryDosDeviceW, WinError 5)
+superado en PowerShell ordinario con preflight satisfactorio, sin debilitar guards.
+El posterior bloqueo de importación del lanzador externo se resolvió incorporando
+explícitamente raíz y src a PYTHONPATH. Se conservan ambos intentos fallidos.
+`MVP02B-INFO-02`: 18 advertencias legacy record_property/xunit2, INFO no bloqueante;
+compatibilidad de esos metadatos como posible mejora futura, sin cambiar pytest/JUnit.
+
+Límites aceptados: host confiable para autenticidad humana; el SHA no autentica al
+actor. Concurrencia probada con threads y conexiones independientes, sin acreditar
+multiproceso/distribuida. Interrupciones con KeyboardInterrupt, sin acreditar corte
+eléctrico/terminación forzada. Sin prueba específica del fallo al persistir UNKNOWN:
+bloqueo restante por ATTEMPT/INTENT fundamentado estáticamente. Sin certificación
+de aislamiento de red del SO, entrega exactamente una vez externa ni entorno vivo
+íntegro del lanzador padre. Conservación histórica acreditada desde los manifiestos
+disponibles. Detalle y antecedentes en el documento de MVP-02B.
 
 [MVP-01](agents/mvp-01-design-input-admission.md): **CIERRE TÉCNICO APROBADO**,
 `TRADING_LAB_MVP_01_CLOSED_APPROVED`, fecha `2026-12-13`, autoridad Joshua.
@@ -33,9 +76,10 @@ entrega exactamente una vez a consumidores externos. La auditoría ligera no ree
 
 `MVP01-INFO-01` resuelto documentalmente: `MVP_01_ENVIRONMENT_BLOCKED` queda como
 antecedente anterior a la validación satisfactoria, no como estado vigente.
-Actualización documental autorizada. Consolidación mediante commit local pendiente
-de autorización específica; cambios no publicados ni integrados en un commit.
-**MVP-02 no iniciado y no autorizado; flujo completo hasta Telegram no acreditado.**
+MVP-01 consolidado localmente en `2e0220f875ea30dd52cb2e80ce96980b3bf20abb`;
+no se acredita publicación remota. Su cierre técnico aprobado permanece vigente.
+Al cerrar MVP-01, MVP-02 aún no estaba iniciado ni autorizado; la autorización posterior
+de MVP-02B queda delimitada arriba. El flujo completo hasta Telegram no está acreditado.
 
 Coordinador Multiagente V1 integrado por [PR #13](https://github.com/jogutierrez99/trading-lab/pull/13)
 en `f59eaf14e49403c47376fc954272662f4ccf0336`. La auditoría global R4 fue favorable

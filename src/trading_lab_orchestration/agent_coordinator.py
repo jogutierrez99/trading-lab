@@ -52,6 +52,13 @@ class AgentCoordinator:
 
         return ResearchDesignIntake(journal)
 
+    @staticmethod
+    def design_execution(journal, catalogue, *, limits=None):
+        """Explicit fake-only B4 design stage; no SimulationBudget is constructed."""
+        from .design_execution import DesignExecution
+
+        return DesignExecution(journal, catalogue, limits=limits)
+
     def __init__(self, workspace, catalogue, *, limits=None):
         self.journal = AgentJournal(workspace)
         self.workspace = workspace

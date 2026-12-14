@@ -1,4 +1,4 @@
-"""In-process synthetic handoff review. Not an operational authorization service."""
+"""In-process reviews for legacy simulation and explicitly admitted fake B4 design."""
 
 from threading import RLock
 
@@ -13,7 +13,10 @@ from .receipts import ReceiptBook
 
 
 class DesignReviewHost:
-    """Only the host can issue a local design review from a recoverable fake receipt.
+    """Legacy review requires a recoverable fake Researcher receipt.
+
+    The separate admitted entry requires a durable, independently authorized
+    fake-design attempt witness. It never synthesizes a Researcher receipt.
 
     A reference must exist in this registry and bind the original byte identities.
     Provider declarations/booleans are never admitted. No persistence, real permits,
@@ -117,9 +120,20 @@ class DesignReviewHost:
             "reuse": reuse,
             "authorizes": "SYNTHETIC_DESIGN_ONLY_NO_IMPLEMENTATION_OR_EXECUTION",
         }
+        return self._register(payload, "SyntheticDesignReview")
+
+    def review_admitted(self, invocation, *, capabilities: DesignCapabilities):
+        """Separate B4 entry; no Researcher simulation receipt is synthesized."""
+        from trading_lab_orchestration.design_execution import _DesignInvocation
+
+        if type(invocation) is not _DesignInvocation:
+            raise TypeError("HOST_DESIGN_EXECUTION_WITNESS_REQUIRED")
+        return self._register(invocation.review_payload(capabilities), "AdmittedDesignReview")
+
+    def _register(self, payload, kind):
         if public_data(payload) != payload or len(canonical(payload).encode()) > 32 * 1024:
             raise ResearchError("REVIEW_CONTEXT_INVALID")
-        reference = identity("SyntheticDesignReview", payload)
+        reference = identity(kind, payload)
         with self._lock:
             if len(self._reviews) >= 64 and reference not in self._reviews:
                 raise ResearchError("REVIEW_LIMIT_EXCEEDED")
