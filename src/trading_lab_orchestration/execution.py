@@ -382,7 +382,7 @@ class Executor:
             raise ValueError("Full validation approval contradicts native report")
         return report
 
-    def authorize_declarative(self, identifier, *, workspace, actor):
+    def authorize_declarative(self, identifier, *, workspace, actor, historical_approval=None):
         """Record operator approval for this exact sealed, FULL-validated request."""
         from .declarative_dispatch import authorize
 
@@ -392,7 +392,25 @@ class Executor:
                 raise ValueError("DECLARATIVE_DISPATCH_REQUEST_NOT_PREPARED")
             request = self._load(row)
             self._approval(row)
-            return authorize(workspace, self.store, request, row["request_sha256"], actor=actor)
+            return authorize(
+                workspace,
+                self.store,
+                request,
+                row["request_sha256"],
+                actor=actor,
+                historical_approval=historical_approval,
+            )
+
+    def historical_approval_payload(self, identifier):
+        from .declarative_dispatch import historical_approval_payload
+
+        with coordinator_lock(self.lock):
+            row = self.get(identifier)
+            if row["status"] != "PREPARED":
+                raise ValueError("DECLARATIVE_DISPATCH_REQUEST_NOT_PREPARED")
+            request = self._load(row)
+            self._approval(row)
+            return historical_approval_payload(request, row["request_sha256"])
 
     def _claim_declarative(self, row, request, workspace, reference):
         from .declarative_dispatch import consume
@@ -404,7 +422,7 @@ class Executor:
                 "WHERE execution_id=?",
                 (
                     utc_now(),
-                    "Authorized declarative synthetic backtest started",
+                    f"Authorized declarative backtest started: {request.plan.scope}",
                     row["execution_id"],
                 ),
             )
@@ -416,7 +434,7 @@ class Executor:
                 "task",
                 task["status"],
                 task["status"],
-                "Authorized declarative synthetic backtest started",
+                f"Authorized declarative backtest started: {request.plan.scope}",
                 {"execution_id": request.execution_id, "execution_status": "RUNNING"},
                 actor="deterministic_executor",
             )

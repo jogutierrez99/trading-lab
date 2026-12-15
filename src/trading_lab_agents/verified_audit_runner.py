@@ -15,7 +15,12 @@ from .validator_models import (
     ValidationRequest,
 )
 from .validator_policy import prepare_policy, validate_assessment
-from .verified_audit_models import MATERIAL_VERSION, EvidenceRevalidationError, MaterialDeclaration
+from .verified_audit_models import (
+    MATERIAL_VERSION,
+    EvidenceRevalidationError,
+    MaterialDeclaration,
+    classification_commitments,
+)
 from .verified_audit_source import HostVerifiedAuditProjection
 
 
@@ -24,18 +29,16 @@ def _projection_context(projection, capture):
     data = projection.model_dump(mode="json")
     body = data["body"]
     details = body["source_details"]
-    if details["runner_plan"]["representation"] != "TLAgents.declarative-native-runner-plan/1.0":
+    if details["runner_plan"]["representation"] not in {
+        "TLAgents.declarative-native-runner-plan/1.0",
+        "TLAgents.declarative-historical-runner-plan/1.0",
+    }:
         return data
 
-    details["classification_commitments"] = [
-        {
-            "origin_reference_key": group["origin_reference_key"],
-            "protocol": group["protocol"],
-            "row_count": len(group["rows"]),
-            "rows_sha256": sha(canonical(group["rows"]).encode()),
-        }
-        for group in details.pop("classifications")
-    ]
+    if "classifications" in details:
+        details["classification_commitments"] = classification_commitments(
+            details.pop("classifications")
+        )
     for case in details["native_cases"]:
         metrics = case["metrics"]
         conditions = case["experimental_conditions"]

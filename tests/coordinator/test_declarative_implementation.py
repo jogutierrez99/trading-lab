@@ -20,7 +20,7 @@ from tests.coordinator.test_pre_backtest_validation import empty_journal
 from trading_lab_agents.context import ResearchError
 from trading_lab_agents.designer_capabilities import DesignCapabilities
 from trading_lab_agents.verified_audit_runner import _projection_context
-from trading_lab_agents.verified_audit_transform import _runner_plan_projection
+from trading_lab_agents.verified_audit_transform import _runner_plan_projection, transform
 from trading_lab_catalog.store import Store as CatalogueStore
 from trading_lab_catalog.verification import sha
 from trading_lab_orchestration.agent_coordinator import AgentCoordinator, binding
@@ -36,7 +36,7 @@ from trading_lab_orchestration.declarative_delivery import (
 from trading_lab_orchestration.declarative_implementation import recover_candidate
 from trading_lab_orchestration.execution import Executor
 from trading_lab_orchestration.execution_contracts import ExecutionPlan
-from trading_lab_orchestration.execution_inputs import archive_base
+from trading_lab_orchestration.execution_inputs import archive_base, prepare_inputs
 
 __all__ = ["circuit", "design_data", "empty_journal"]
 
@@ -324,6 +324,94 @@ def test_materializes_native_bundle_without_reencoding_parquet(dataset_bytes, tm
     crossed = source | {"dataset_identity": [{"kind": "SYNTHETIC", "dataset_id": "0" * 64}]}
     with pytest.raises(ResearchError, match="PROJECTION_RUNNER_PLAN_UNSUPPORTED"):
         _runner_plan_projection(crossed)
+    historical_source = source | {
+        "scope": "DECLARED_RESEARCH_PERIODS",
+        "synthetic": False,
+        "dataset_identity": [pin.model_dump(mode="json") | {"kind": "LOCAL_HISTORICAL"}],
+    }
+    representation, historical_fields = _runner_plan_projection(historical_source)
+    assert representation == "TLAgents.declarative-historical-runner-plan/1.0"
+    assert historical_fields == fields
+    with pytest.raises(ResearchError, match="PROJECTION_RUNNER_PLAN_UNSUPPORTED"):
+        _runner_plan_projection(historical_source | {"synthetic": True})
+
+    # Dense historical CSV classifications must be compacted before the host size gate.
+    rows = [{"description": "retrospective fixture classification " * 2048}]
+    groups = [{"source": "native:metrics.csv", "protocol": plan.protocol, "rows": rows}]
+    native_case = {
+        "backtest_id": "fixture",
+        "metadata": {"period": "train"},
+        "result": {
+            "metrics": {"closed_trades": 17, "return_pct": -1.5},
+            "rejections": [],
+            "trades": [],
+            "equity_sha256": "a" * 64,
+        },
+    }
+    original = {
+        "gates": {},
+        "original_classifications": groups,
+        "observations": historical_source | {"native_results": [native_case]},
+    }
+    verdict = SimpleNamespace(
+        model_dump=lambda *, mode: deepcopy(original),
+        original_classifications=groups,
+        audit_id="audit_fixture",
+        run_id="run",
+        experiment_id="experiment",
+        implementation_id="declarative_fixture",
+        gates={},
+        consumption={},
+        api_cost_measured_eur=None,
+        model_executed=False,
+        recommended_next_test="Review only",
+        scope_of_verification="Retrospective fixture",
+    )
+    primary = {
+        "sha256": "b" * 64,
+        "reference_id": "audit." + "b" * 64,
+        "scientific_history": {"selection_history": {}},
+    }
+    _, details, coverage = transform(verdict, primary, None, {})
+    assert len(canonical(groups).encode()) > 65536
+    assert len(canonical(details).encode()) < 65536
+    commitment = details["classification_commitments"][0]
+    assert commitment["rows_sha256"] == sha(canonical(rows).encode())
+    assert commitment["row_count"] == 1
+    assert details["native_cases"][0]["metrics"] == native_case["result"]["metrics"]
+    assert any(
+        row["segments"] == ["original_classifications", 0, "rows"]
+        and row["disposition"] == "PRIVATE_COMMITTED"
+        and row["original_value_sha256"] == commitment["rows_sha256"]
+        for row in coverage
+    )
+    assert original["original_classifications"][0]["rows"] == rows
+
+    # The published base already contains the adapter. Reuse it only byte for byte.
+    (tmp_path / "baseline.json").write_text("{}", encoding="utf-8")
+    attempt = {
+        "repo": str(ROOT),
+        "base_commit": "17acf75073654dd8dbc34b5b3c8506b4dd9fba54",
+        "root": str(tmp_path),
+        "workspace": str(tmp_path),
+    }
+    adapter = tmp_path / ADAPTER
+    receipt = {
+        "origin": "DECLARATIVE_VERIFIED",
+        "plan": plan.model_dump(mode="json"),
+        "files": {ADAPTER: sha(adapter.read_bytes())},
+    }
+    execution = tmp_path / "exact"
+    execution.mkdir()
+    _, files = prepare_inputs(execution, attempt, None, receipt, plan)
+    assert files[ADAPTER] == receipt["files"][ADAPTER]
+
+    adapter.write_bytes(adapter.read_bytes() + b"\n")
+    receipt["files"][ADAPTER] = sha(adapter.read_bytes())
+    altered = tmp_path / "altered"
+    altered.mkdir()
+    with pytest.raises(ValueError, match="Archived declarative adapter differs"):
+        prepare_inputs(altered, attempt, None, receipt, plan)
 
 
 def test_legacy_runner_plan_retains_its_contract():

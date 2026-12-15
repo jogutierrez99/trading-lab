@@ -13,7 +13,12 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from trading_lab_agents.designer_capabilities import PROTOCOL, SOURCES, DesignCapabilities
+from trading_lab_agents.designer_capabilities import (
+    HISTORICAL_MODE,
+    PROTOCOL,
+    SOURCES,
+    DesignCapabilities,
+)
 from trading_lab_agents.designer_models import StrategySpecification, strict_json
 from trading_lab_agents.designer_semantics import (
     Expression,
@@ -394,6 +399,7 @@ def verify_dataset(raw, spec, cap):
 def issue(owner, request_id, plan, repo, capabilities, dataset_bytes, *, revision=1):
     """Trusted host issues immutable facts; no implementation permission is issued."""
     _require(type(capabilities) is DesignCapabilities, "HOST_CAPABILITY_REQUIRED")
+    _require(capabilities.payload()["mode"] != HISTORICAL_MODE, "SYNTHETIC_COMPATIBILITY_ONLY")
     owner.workspace.check()
     repo = safe_path(owner.workspace.root, repo)
     spec = owner.specification(request_id)

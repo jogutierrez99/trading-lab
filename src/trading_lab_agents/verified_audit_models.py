@@ -17,6 +17,19 @@ INDEX_VERSION = "TLAgents.AuditEvidenceIndex/1.0"
 MATERIAL_VERSION = "TLAgents.audit-materials/1.0"
 
 
+def classification_commitments(classifications):
+    """Keep row identities in the public view and the full rows in the source."""
+    return [
+        {
+            "origin_reference_key": group["origin_reference_key"],
+            "protocol": group["protocol"],
+            "row_count": len(group["rows"]),
+            "rows_sha256": sha(canonical(group["rows"]).encode()),
+        }
+        for group in classifications
+    ]
+
+
 class ProjectionDatasetIdentity(_DatasetIdentity):
     """Private input schema; locators never become provider tools or instructions."""
 

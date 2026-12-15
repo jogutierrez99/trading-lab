@@ -6,7 +6,10 @@ The embedding host supplies disposable fixtures; this module never invents resul
 
 from pathlib import Path
 
-from trading_lab_agents.coordination_models import SyntheticExecutionReference
+from trading_lab_agents.coordination_models import (
+    HistoricalExecutionReference,
+    SyntheticExecutionReference,
+)
 from trading_lab_agents.designer_models import strict_json
 from trading_lab_agents.validator_evidence import AuditDocument, PreparedAudit
 from trading_lab_catalog.verification import parse, sha
@@ -16,7 +19,7 @@ from .audit import Auditor
 from .audit_contracts import AuditRequest
 from .contracts import canonical
 from .execution import Executor
-from .execution_contracts import DECLARATIVE_ORIGIN, ExecutionRequest
+from .execution_contracts import DECLARATIVE_ORIGIN, HISTORICAL_SCOPE, ExecutionRequest
 from .execution_inputs import resolve_implementation
 
 
@@ -33,6 +36,8 @@ def bounded(owner, path, *, maximum=2 * 1024 * 1024):
 def reference(evidence):
     if type(evidence) is not dict:
         raise ValueError("SYNTHETIC_EXECUTION_EVIDENCE_REQUIRED")
+    if evidence.get("mode") == "HISTORICAL_SEALED_EXECUTION":
+        return strict_json(canonical(evidence).encode(), HistoricalExecutionReference)
     try:
         return strict_json(canonical(evidence).encode(), SyntheticExecutionReference)
     except ValueError:
@@ -62,6 +67,9 @@ def verify_execution(owner, request_id, evidence):
     # Parse duplicate keys/non-finite values before the historical model.
     parse(raw)
     request = ExecutionRequest.model_validate_json(raw)
+    historical = type(ref) is HistoricalExecutionReference
+    if historical and request.implementation_origin != DECLARATIVE_ORIGIN:
+        raise ValueError("HISTORICAL_DECLARATIVE_EVIDENCE_REQUIRED")
     if request.implementation_origin == DECLARATIVE_ORIGIN:
         from .declarative_dispatch import verify_consumption
 
@@ -103,10 +111,12 @@ def verify_execution(owner, request_id, evidence):
         result["task_id"],
         result["candidate_id"],
         result["attempt_id"],
-    ) or request.plan.scope != "SYNTHETIC_TECHNICAL":
-        raise ValueError("SYNTHETIC_EXECUTION_LINEAGE_MISMATCH")
-    if any(d.kind != "SYNTHETIC" for d in request.plan.datasets):
-        raise ValueError("SYNTHETIC_DATASETS_REQUIRED")
+    ) or request.plan.scope != (HISTORICAL_SCOPE if historical else "SYNTHETIC_TECHNICAL"):
+        raise ValueError("COORDINATED_EXECUTION_LINEAGE_OR_SCOPE_MISMATCH")
+    if any(
+        d.kind != ("LOCAL_HISTORICAL" if historical else "SYNTHETIC") for d in request.plan.datasets
+    ):
+        raise ValueError("COORDINATED_DATASET_SCOPE_MISMATCH")
     paths = [
         request.workspace,
         request.results,
@@ -188,7 +198,7 @@ def verify_execution(owner, request_id, evidence):
         "execution_seal_sha256": row["seal_sha256"],
         "receipt_reference": str(path),
         "base_commit": attempt["base_commit"],
-        "synthetic": True,
+        "synthetic": not historical,
         "economic_verdict": "NO_DECISION",
     }
     if declarative:

@@ -214,9 +214,19 @@ def prepare_inputs(root, attempt, implementation, receipt, plan):
     for name, sha in receipt["files"].items():
         content = relative_file(Path(attempt["workspace"]), name).read_bytes()
         path = relative_file(workspace, name)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("xb") as handle:
-            handle.write(content)
+        if (
+            declarative
+            and name == "src/quant_lab/strategies/declarative_ohlcv.py"
+            and path.exists()
+        ):
+            archived = path.read_bytes()
+            if archived.replace(b"\r\n", b"\n") != content.replace(b"\r\n", b"\n"):
+                raise ValueError("Archived declarative adapter differs from verified delivery")
+            path.write_bytes(content)
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("xb") as handle:
+                handle.write(content)
         if file_hash(path) != sha:
             raise ValueError("Implementation overlay hash mismatch")
     config = workspace / "execution-config"

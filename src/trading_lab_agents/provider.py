@@ -34,6 +34,7 @@ class FakeProvider:
             "error",
             "interrupted",
             "false_oos",
+            "historical_technical",
         ] = "valid",
         *,
         response: bytes | None = None,
@@ -50,6 +51,7 @@ class FakeProvider:
             "error",
             "interrupted",
             "false_oos",
+            "historical_technical",
         }:
             raise ValueError("Unknown simulated scenario")
         if response is not None and (type(response) is not bytes or len(response) > 64 * 1024):
@@ -132,6 +134,32 @@ class FakeProvider:
                     "verification_status": "DECLARED",
                 }
             ]
+            if self._scenario == "historical_technical":
+                from trading_lab_orchestration.historical_design import SOURCE_ID, SOURCE_SHA256
+
+                if not any(
+                    item["reference_id"] == SOURCE_ID and item["sha256"] == SOURCE_SHA256
+                    for item in data["documents"]
+                ):
+                    raise ValueError("Pinned internal research antecedent required")
+                result["candidates"][0].update(
+                    hypothesis_id="btc_spot_sma_levels_technical_v1",
+                    statement="Evaluate fixed SMA50/SMA200 levels after declared costs.",
+                    justification=(
+                        "Internal technical hypothesis inspired by the documented crossover. "
+                        "Level rules have distinct entry and exit semantics."
+                    ),
+                    source_ids=[SOURCE_ID],
+                    observable_conditions=["Compare fixed SMA50 and SMA200 at candle close"],
+                    falsification=[
+                        "Reject if retrospective net expectancy after costs is nonpositive"
+                    ],
+                    bias_risks=["Previously observed historical periods"],
+                    limitations=[
+                        *context["limitations"],
+                        "Internal technical hypothesis; no independent holdout or venue validation",
+                    ],
+                )
         if self._scenario == "invented" and result["candidates"]:
             result["candidates"][0]["source_ids"] = ["invented_source"]
         if self._scenario == "false_oos" and result["candidates"]:

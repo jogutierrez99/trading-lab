@@ -17,8 +17,12 @@ PIN = "a" * 64
 
 
 @pytest.fixture
-def prepared(tmp_path):
-    workspace = SimulationWorkspace.create(tmp_path / "synthetic")
+def prepared(tmp_path, request):
+    historical = getattr(request, "param", False)
+    if historical:
+        workspace = SimulationWorkspace.create_historical_research(tmp_path / "dispatch-fixture")
+    else:
+        workspace = SimulationWorkspace.create(tmp_path / "synthetic")
     journal = AgentJournal(workspace)
     journal.admit("request_01", "fixture", {"kind": "isolated_dispatch_test"})
     task = workspace.queue.register(
@@ -84,7 +88,7 @@ def prepared(tmp_path):
                 "experiment": str(location / "experiment.yaml"),
                 "experiment_sha256": PIN,
                 "protocol": "StudyBackend v1 / lab_experiment_v1",
-                "scope": "SYNTHETIC_TECHNICAL",
+                "scope": "DECLARED_RESEARCH_PERIODS" if historical else "SYNTHETIC_TECHNICAL",
                 "all_declared_periods_authorized": True,
                 "review_note": "Synthetic dispatch persistence test",
                 "enable_execution_copy": True,
@@ -94,7 +98,7 @@ def prepared(tmp_path):
                         "dataset_id": PIN,
                         "manifest_sha256": PIN,
                         "parquet_sha256": PIN,
-                        "kind": "SYNTHETIC",
+                        "kind": "LOCAL_HISTORICAL" if historical else "SYNTHETIC",
                         "provenance_note": "Fixture only",
                         "provenance_files": {str(location / "origin.json"): PIN},
                     }
@@ -108,6 +112,31 @@ def prepared(tmp_path):
         }
     )
     return workspace, request
+
+
+@pytest.mark.parametrize("prepared", [True], indirect=True)
+def test_historical_dispatch_requires_exact_external_approval(prepared, monkeypatch):
+    workspace, request = prepared
+    executor = Executor(workspace.queue)
+    monkeypatch.setattr(Executor, "_load", lambda self, row: request)
+    monkeypatch.setattr(Executor, "_approval", staticmethod(lambda row: {"backtests": 1}))
+    with pytest.raises(ValueError, match="EXACT_HUMAN_HISTORICAL_APPROVAL_REQUIRED"):
+        executor.authorize_declarative(request.execution_id, workspace=workspace, actor="tester")
+    binding = executor.historical_approval_payload(request.execution_id)
+    approval = {"authorization_id": "test_only", "actor": "tester", "binding": binding}
+    crossed = approval | {"binding": binding | {"candidate_id": "different_candidate"}}
+    with pytest.raises(ValueError, match="EXACT_HUMAN_HISTORICAL_APPROVAL_REQUIRED"):
+        executor.authorize_declarative(
+            request.execution_id, workspace=workspace, actor="tester", historical_approval=crossed
+        )
+    reference = executor.authorize_declarative(
+        request.execution_id, workspace=workspace, actor="tester", historical_approval=approval
+    )
+    row = executor.get(request.execution_id)
+    executor._claim_declarative(row, request, workspace, reference)
+    assert verify_consumption(request, PIN) == reference
+    with pytest.raises(ValueError, match="NOT_PREPARED"):
+        executor._claim_declarative(row, request, workspace, reference)
 
 
 def test_full_without_permission_does_not_dispatch_and_consumption_is_durable(

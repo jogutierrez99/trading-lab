@@ -13,6 +13,7 @@ from .verified_audit_models import (
     MaterialDeclaration,
     ProjectionDatasetIdentity,
     SyntheticRunnerPlan,
+    classification_commitments,
 )
 
 OBSERVATIONS = {
@@ -53,9 +54,10 @@ def _runner_plan_projection(observations):
                 mode="json", exclude_unset=True
             )
         plan = Experiment.model_validate_json(canonical(raw))
+        historical = observations.get("scope") == "DECLARED_RESEARCH_PERIODS"
         if (
-            observations.get("synthetic") is not True
-            or observations.get("scope") != "SYNTHETIC_TECHNICAL"
+            observations.get("synthetic") is not (not historical)
+            or observations.get("scope") not in {"SYNTHETIC_TECHNICAL", "DECLARED_RESEARCH_PERIODS"}
             or observations.get("runner_status") != "COMPLETE"
             or plan.strategy.id != "declarative_ohlcv"
             or len(plan.markets) != 1
@@ -71,12 +73,19 @@ def _runner_plan_projection(observations):
             or plan.validation.walk_forward
             or set(plan.validation.cost_stress) != {"adverse"}
             or plan.costs is None
+            or historical
+            and (
+                plan.execution.market_mode != "spot"
+                or plan.modes != ["LONG_ONLY"]
+                or plan.markets[0].symbol != "BTCUSDT"
+                or plan.markets[0].timeframe != "1h"
+            )
         ):
             raise ValueError("Unsupported declarative native runner plan")
         dataset_pins = observations["dataset_identity"]
         if (
             len(dataset_pins) != 1
-            or dataset_pins[0]["kind"] != "SYNTHETIC"
+            or dataset_pins[0]["kind"] != ("LOCAL_HISTORICAL" if historical else "SYNTHETIC")
             or dataset_pins[0]["dataset_id"] != plan.markets[0].dataset_id
         ):
             raise ValueError("Native runner plan dataset mismatch")
@@ -89,7 +98,12 @@ def _runner_plan_projection(observations):
                 "markets": {"__all__": {"dataset"}},
             },
         )
-        return "TLAgents.declarative-native-runner-plan/1.0", fields
+        representation = (
+            "TLAgents.declarative-historical-runner-plan/1.0"
+            if historical
+            else "TLAgents.declarative-native-runner-plan/1.0"
+        )
+        return representation, fields
     except (KeyError, TypeError, ValueError, IndexError):
         raise ResearchError("PROJECTION_RUNNER_PLAN_UNSUPPORTED") from None
 
@@ -343,7 +357,10 @@ def transform(verdict, primary, specification, bridge):
                     target=["primary", "identity_pins", "datasets", "source_pins", i, key],
                 )
     representation, runner_fields = _runner_plan_projection(observations)
-    native_runner = representation == "TLAgents.declarative-native-runner-plan/1.0"
+    native_runner = representation in {
+        "TLAgents.declarative-native-runner-plan/1.0",
+        "TLAgents.declarative-historical-runner-plan/1.0",
+    }
     for key, value in observations["runner_plan"].items():
         if native_runner:
             retained = key in runner_fields
@@ -393,6 +410,25 @@ def transform(verdict, primary, specification, bridge):
                     ["observations", "runner_plan", "material_limitations", i],
                     value,
                 )
+    classifications = [
+        {("origin_reference_key" if k == "source" else k): v for k, v in item.items()}
+        for item in verdict.original_classifications
+    ]
+    if representation == "TLAgents.declarative-historical-runner-plan/1.0":
+        classification_details = {
+            "classification_commitments": classification_commitments(classifications)
+        }
+        for i, group in enumerate(classifications):
+            origin(
+                ["original_classifications", i, "rows"],
+                group["rows"],
+                "PRIVATE_COMMITTED",
+                disposition="PRIVATE_COMMITTED",
+                reason="Exact classification rows remain in the sealed original verdict and index.",
+                target=["source_details", "classification_commitments", i, "rows_sha256"],
+            )
+    else:
+        classification_details = {"classifications": classifications}
     # Full original paths and the full reference lists remain private. Each gate's
     # exact finding and status stays explicit; its complete member list is committed.
     details = {
@@ -428,10 +464,7 @@ def transform(verdict, primary, specification, bridge):
             }
             for k, g in verdict.gates.items()
         },
-        "classifications": [
-            {("origin_reference_key" if k == "source" else k): v for k, v in item.items()}
-            for item in verdict.original_classifications
-        ],
+        **classification_details,
         "summary": observations.get("summary"),
         "native_cases": [
             {

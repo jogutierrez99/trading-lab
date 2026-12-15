@@ -8,7 +8,7 @@ from threading import RLock
 from trading_lab_agents.context import CatalogContext, ContextLimits, SourceDocument, source_context
 from trading_lab_agents.coordination_models import CoordinationDecision
 from trading_lab_agents.designer import QuantStrategyDesigner, designer_operation_id
-from trading_lab_agents.designer_capabilities import DesignCapabilities
+from trading_lab_agents.designer_capabilities import HISTORICAL_MODE, DesignCapabilities
 from trading_lab_agents.designer_context import DesignerContext
 from trading_lab_agents.designer_host import DesignReviewHost
 from trading_lab_agents.designer_models import StrategySpecification, strict_json
@@ -689,6 +689,8 @@ class AgentCoordinator:
             return self.inspect(request_id, stage)
 
     def research(self, request_id, permission, *, scenario="valid", response=None, quote=None):
+        if scenario == "historical_technical" and not self.workspace.historical_research:
+            raise ValueError("HISTORICAL_RESEARCH_WORKSPACE_REQUIRED")
         request, raw, payload = self._request(request_id)
         documents = tuple(
             SourceDocument(
@@ -828,9 +830,25 @@ class AgentCoordinator:
         expected = self.design_binding(request_id, candidate_id, capabilities)
         with self.journal.store.connection() as c:
             self.journal.permission(c, permission, request_id, "DESIGN", expected)
-        _, raw, _ = self._request(request_id)
+        request, raw, _ = self._request(request_id)
         book, host = self._book(request_id), DesignReviewHost()
-        hypothesis = bytes.fromhex(book.export(request_id)["response_hex"])
+        receipt = book.export(request_id)
+        hypothesis = bytes.fromhex(receipt["response_hex"])
+        cap = capabilities.payload()
+        historical = cap["mode"] == HISTORICAL_MODE
+        if historical != self.workspace.historical_research:
+            raise ValueError("DESIGN_DATASET_WORKSPACE_SCOPE_MISMATCH")
+        if historical:
+            from .historical_design import require_historical_source
+
+            candidate = next(
+                item
+                for item in receipt["result"]["hypothesis"]["candidates"]
+                if item["hypothesis_id"] == candidate_id
+            )
+            require_historical_source(request, candidate)
+            if identity("DesignCapabilities", cap) != capabilities.fingerprint:
+                raise ValueError("HISTORICAL_DESIGN_CAPABILITIES_CHANGED")
         review = host.review(
             raw, hypothesis, candidate_id, researcher_receipts=book, capabilities=capabilities
         )
@@ -848,6 +866,8 @@ class AgentCoordinator:
             "capabilities": capabilities.fingerprint,
             "proposal_hex": proposal.hex(),
         }
+        if historical:
+            inputs["historical_capabilities"] = cap
         return self._run(
             request_id,
             "DESIGN",
@@ -860,6 +880,11 @@ class AgentCoordinator:
             lambda: agent.run(raw, hypothesis, candidate_id, review_reference=review),
             quote=quote,
         )
+
+    def historical_pre_backtest_admission(self, request_id):
+        from .historical_design import historical_admission
+
+        return historical_admission(self, request_id, create=True)[0]
 
     def specification(self, request_id):
         row = self.journal.operation(request_id, "DESIGN")

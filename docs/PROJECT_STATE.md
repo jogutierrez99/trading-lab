@@ -2,6 +2,34 @@
 
 ## Estado vigente — 14/12/2026
 
+**MVP-03B — piloto histórico acreditado y aceptado por el Arquitecto.**
+FORGE verificó los SHA-256, la huella nativa y las 9.704 velas continuas del
+bundle Binance spot BTC/USDT 1h autorizado. El estudio incluye 9.504 velas
+desde enero de 2022 hasta febrero de 2023, con 200 velas de warmup.
+La propuesta original SMA50/SMA200 se conserva
+por hash como antecedente interno del ensayo de niveles, con Investigador y
+Diseñador simulados. Una aprobación de datos fija bundle, manifests, ventanas y
+warmup. La admisión vincula las etapas científicas y el dataset, sin conceder
+autoridad. Executor exige FULL y una autorización independiente para el request
+exacto. Se conservan el catálogo, la auditoría primaria, QuantValidator V1 y
+la consulta persistida. La regresión sintética integral comunicada por Joshua
+pasó en PowerShell ordinario (1 aprobada, 47,53 s). El piloto histórico
+`20261215T120919Z-2f26ab4981c7` terminó sus seis casos después de FULL y consumió
+la autorización de despacho. La auditoría primaria quedó en
+`COMPLETED_WITH_LIMITATIONS` con `NO_DECISION` y los casos se incorporaron al
+catálogo. Se verificaron las 578 referencias del veredicto conservado.
+La proyección histórica excedió el límite de 65.536 bytes. Ahora conserva las
+clasificaciones completas en el expediente original y proyecta sus conteos y
+huellas. Joshua completó en PowerShell ordinario la evaluación consultiva de
+QuantValidator V1 con proveedor simulado. El contexto persistido ocupa 64.144
+de 65.536 bytes y la proyección sellada, 54.252 bytes. La evaluación
+`NEEDS_REVIEW` con recomendación `REQUEST_MORE_EVIDENCE` coincide con el resumen
+que FORGE recuperó al reabrir el workspace. El veredicto original de la
+auditoría conserva `NO_DECISION`. El diario conserva una ejecución, una autorización
+de despacho y un consumo. El resultado permanece sin autoridad de ejecución.
+GUARDIAN acreditó C01–C10 con dictamen `PASS` y `NO_MANDATORY_CORRECTIONS_REMAIN`.
+El Arquitecto aceptó la implementación y la auditoría independiente.
+
 **MVP-03A — recorrido declarativo sintético verificado y aceptado por el
 Arquitecto. Publicación convencional pendiente de verificación.**
 `declarative_ohlcv` v1.0.0 interpreta las fórmulas y reglas del perfil existente.

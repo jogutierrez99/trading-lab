@@ -37,6 +37,7 @@ SOURCES = {
     ),
     "docs/lab-workflow.md": "742ff08c3fc58e96acb0443d4834be3f3ea4d1cd47a2c465fe2193b962e00bf6",
 }
+HISTORICAL_MODE = "VERIFIED_LOCAL_HISTORICAL_RESEARCH"
 PROTOCOL = {
     "reference_id": "ohlcv_design_subset_v1",
     "version": "1.0",
@@ -137,17 +138,8 @@ class DesignCapabilities:
             type(dataset_bytes) is not bytes or not 1 <= len(dataset_bytes) <= 64 * 1024
         ):
             raise ValueError("Bounded synthetic dataset bytes required")
-        observed = {}
-        for name, expected in SOURCES.items():
-            observed[name] = sha((Path(repository) / name).read_bytes().replace(b"\r\n", b"\n"))
-            if observed[name] != expected:
-                raise ResearchError("CAPABILITY_SOURCE_CHANGED")
         payload = {
             "mode": "SYNTHETIC_HOST_FIXTURE_ONLY",
-            "source_revision": SOURCE_REVISION,
-            "source_hashes_lf": observed,
-            "protocol": PROTOCOL,
-            "protocol_sha256": sha(canonical(PROTOCOL).encode()),
             "dataset": {
                 "reference_id": dataset_id,
                 "sha256": sha(dataset_bytes) if dataset_bytes is not None else None,
@@ -155,6 +147,64 @@ class DesignCapabilities:
                 "market": market.model_dump(mode="json"),
                 "scope": "SYNTHETIC_BYTES_NOT_REAL_MARKET_VALIDATION",
             },
+        }
+        self._seal(repository, payload)
+
+    @classmethod
+    def historical(cls, repository, *, parquet, bundle, acquisition, approval):
+        """Capabilities for an operator-supplied captured spot bundle, never a dispatch grant."""
+        from trading_lab_orchestration.declarative_historical_metadata import verify_spot_snapshot
+
+        from .models import Market
+
+        evidence, _ = verify_spot_snapshot(
+            parquet,
+            bundle,
+            acquisition,
+            approval=approval,
+        )
+        market = Market(
+            asset="BTCUSDT",
+            market_type="spot",
+            timeframe="1h",
+            requested_years=None,
+            coverage_start_utc=evidence["coverage_start_utc"].replace("+00:00", "Z"),
+            coverage_end_utc=evidence["coverage_end_utc"].replace("+00:00", "Z"),
+        )
+        value = cls.__new__(cls)
+        value._seal(
+            repository,
+            {
+                "mode": HISTORICAL_MODE,
+                "dataset": {
+                    "reference_id": "spot_" + evidence["dataset_id"][:48],
+                    "sha256": evidence["parquet_sha256"],
+                    "availability": "MANUALLY_VERIFIED",
+                    "market": market.model_dump(mode="json"),
+                    "scope": HISTORICAL_MODE,
+                    "historical_evidence": evidence,
+                    "historical_data_approval_sha256": sha(
+                        canonical(approval.model_dump(mode="json")).encode()
+                    ),
+                    "historical_study": approval.model_dump(
+                        mode="json", include={"train", "validation", "test", "warmup_bars"}
+                    ),
+                },
+            },
+        )
+        return value
+
+    def _seal(self, repository, payload):
+        observed = {}
+        for name, expected in SOURCES.items():
+            observed[name] = sha((Path(repository) / name).read_bytes().replace(b"\r\n", b"\n"))
+            if observed[name] != expected:
+                raise ResearchError("CAPABILITY_SOURCE_CHANGED")
+        payload = payload | {
+            "source_revision": SOURCE_REVISION,
+            "source_hashes_lf": observed,
+            "protocol": PROTOCOL,
+            "protocol_sha256": sha(canonical(PROTOCOL).encode()),
         }
         self._bytes = canonical(payload).encode()
         self.fingerprint = identity("DesignCapabilities", payload)

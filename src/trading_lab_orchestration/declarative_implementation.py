@@ -42,6 +42,13 @@ def recover_candidate(
         if identity("PreBacktestProjection", projected) != decision["projection_fingerprint"]:
             raise ValueError("DECLARATIVE_PROJECTION_CHANGED")
     rows = verify_dataset(dataset_bytes, spec, capabilities)
+    return candidate_configuration(
+        decision, projected, capabilities["dataset"]["sha256"], rows, scope=SYNTHETIC_SCOPE
+    )
+
+
+def candidate_configuration(decision, projected, dataset_sha256, rows, *, scope):
+    """Map a previously verified admission to an inert configuration."""
     market, signals = projected["market"], projected["signals"]
     rules = {
         key: data(signals[key], Predicate).model_dump(mode="json") if signals[key] else None
@@ -65,11 +72,11 @@ def recover_candidate(
         "risk": projected["risk"],
     }
     evidence = {
-        "scope": SYNTHETIC_SCOPE,
+        "scope": scope,
         "admission": decision,
         "adapter_sha256": sha(read(Path(declarative_ohlcv.__file__))),
         "configuration": configuration,
-        "dataset_sha256": capabilities["dataset"]["sha256"],
+        "dataset_sha256": dataset_sha256,
         "dataset_rows": rows,
         "projection": projected,
         "authorizes_execution": False,

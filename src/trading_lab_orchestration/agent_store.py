@@ -60,9 +60,21 @@ class SimulationWorkspace:
 
     @classmethod
     def create(cls, root):
+        return cls._create(root, historical=False)
+
+    @classmethod
+    def create_historical_research(cls, root):
+        """Create a dedicated historical research workspace with simulated providers."""
+        return cls._create(root, historical=True)
+
+    @classmethod
+    def _create(cls, root, *, historical):
         root = safe_path(root, root)
         root.mkdir(parents=True, exist_ok=False)
-        marker = canonical({"mode": "SIMULATION_ONLY", "identity": uuid4().hex})
+        marker = {"mode": "SIMULATION_ONLY", "identity": uuid4().hex}
+        if historical:
+            marker["research_scope"] = "DECLARED_RESEARCH_PERIODS"
+        marker = canonical(marker)
         (root / "simulation.json").write_text(marker, encoding="utf-8")
         queue = Store(root / "control/coordinator.sqlite3")
         Store(root / "accounting/global-api.sqlite3")
@@ -73,8 +85,13 @@ class SimulationWorkspace:
         self.root = safe_path(root, root)
         marker = safe_path(self.root, self.root / "simulation.json")
         data = parse(marker.read_bytes())
-        if set(data) != {"mode", "identity"} or data["mode"] != "SIMULATION_ONLY":
+        historical_scope = data.get("research_scope")
+        allowed = {"mode", "identity"}
+        if historical_scope == "DECLARED_RESEARCH_PERIODS" and not admission_copy:
+            allowed.add("research_scope")
+        if set(data) != allowed or data["mode"] != "SIMULATION_ONLY":
             raise ValueError("SIMULATION_MARKER_REQUIRED")
+        self.historical_research = historical_scope == "DECLARED_RESEARCH_PERIODS"
         self.identity = sha(marker.read_bytes())
         self.queue = existing(self.root, self.root / "control/coordinator.sqlite3")
         self.ledger = existing(self.root, self.root / "accounting/global-api.sqlite3")

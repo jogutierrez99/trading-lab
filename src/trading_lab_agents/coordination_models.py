@@ -49,3 +49,13 @@ class SyntheticExecutionReference(Contract):
     implementation_operation: int = Field(ge=1, le=3)
     execution_id: ID
     execution_receipt_sha256: SHA
+
+
+class HistoricalExecutionReference(Contract):
+    """Host reference to a completed authorized historical run."""
+
+    mode: Literal["HISTORICAL_SEALED_EXECUTION"]
+    manifest_sha256: SHA
+    implementation_operation: Literal[1]
+    execution_id: ID
+    execution_receipt_sha256: SHA

@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Literal
 
-from trading_lab_agents.designer_capabilities import DesignCapabilities
+from trading_lab_agents.designer_capabilities import HISTORICAL_MODE, DesignCapabilities
 from trading_lab_agents.models import (
     INPUT_LIMIT,
     OUTPUT_LIMIT,
@@ -108,6 +108,8 @@ class ResearchDesignIntake:
     ):
         if type(cap) is not DesignCapabilities:
             raise TypeError("EXPLICIT_DESIGN_CAPABILITIES_REQUIRED")
+        if cap.payload()["mode"] == HISTORICAL_MODE:
+            raise ValueError("HISTORICAL_CAPABILITIES_REQUIRE_HISTORICAL_DESIGN_ENTRY")
         request = decode(request_bytes, ResearchRequest, INPUT_LIMIT)
         if type(context_bytes) is not bytes or len(context_bytes) > INPUT_LIMIT:
             raise ValueError("DESIGN_CONTEXT_LIMIT")

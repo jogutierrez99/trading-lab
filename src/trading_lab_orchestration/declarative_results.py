@@ -13,7 +13,7 @@ from .audit import Auditor
 from .audit_contracts import AuditRequest
 from .contracts import canonical
 from .execution import Executor
-from .execution_contracts import DECLARATIVE_ORIGIN
+from .execution_contracts import DECLARATIVE_ORIGIN, HISTORICAL_SCOPE
 from .execution_inputs import resolve_implementation
 
 
@@ -28,8 +28,11 @@ def execution_inputs(owner, request_id, execution_id):
     if receipt.get("implementation_origin") != DECLARATIVE_ORIGIN:
         raise ValueError("DECLARATIVE_ORIGIN_REQUIRED")
     lineage = receipt["declarative_lineage"]
+    root = Path(row["root"])
+    frozen = parse(bounded(owner, root / "request.json"))
+    historical = frozen["plan"]["scope"] == HISTORICAL_SCOPE
     reference = {
-        "mode": "SYNTHETIC_SEALED_EXECUTION",
+        "mode": "HISTORICAL_SEALED_EXECUTION" if historical else "SYNTHETIC_SEALED_EXECUTION",
         "execution_id": execution_id,
         "execution_receipt_sha256": sha(raw),
         "manifest_sha256": lineage["manifest_sha256"],
@@ -37,8 +40,6 @@ def execution_inputs(owner, request_id, execution_id):
     }
     verified = verify_execution(owner, request_id, reference)
     run_id = receipt["run_id"]
-    root = Path(row["root"])
-    frozen = parse(bounded(owner, root / "request.json"))
     experiment_path = Path(frozen["plan"]["experiment"])
     bounded(owner, experiment_path)
     experiment = load_yaml(experiment_path, Experiment).experiment_id
@@ -184,7 +185,7 @@ def ingest_catalogue(owner, request_id):
                         "execution_commit": receipt["base_commit"],
                         "job_sha256": execution["execution_request_sha256"],
                         "status": "COMPLETE",
-                        "kind": "SYNTHETIC",
+                        "kind": "SYNTHETIC" if execution["synthetic"] else "HISTORICAL",
                         "evidence_reference": "execution_receipt",
                         "evidence_sha256": execution["execution_receipt_sha256"],
                         "audit_status": "UNVERIFIED",
@@ -215,7 +216,7 @@ def result(owner, request_id):
             "result": parse(saved) if saved is not None else None,
             "result_sha256": assessment["result_sha"],
         }
-    return {
+    result = {
         "study_id": request_id,
         "design_candidate_id": delivery.specification.research_hypothesis_id,
         "strategy_version": receipt["lineage"]["adapter_version"],
@@ -233,3 +234,16 @@ def result(owner, request_id):
         ],
         "authorizes_execution": False,
     }
+    if not execution["synthetic"]:
+        dataset = verdict["observations"]["dataset_identity"][0]
+        result["dataset"] = {
+            key: dataset[key]
+            for key in (
+                "dataset_id",
+                "manifest_sha256",
+                "parquet_sha256",
+                "kind",
+                "provenance_note",
+            )
+        }
+    return result

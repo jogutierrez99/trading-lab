@@ -10,6 +10,11 @@ from .implementation_contracts import Hash
 
 GitCommit = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 DECLARATIVE_ORIGIN = "DECLARATIVE_VERIFIED"
+HISTORICAL_SCOPE = "DECLARED_RESEARCH_PERIODS"
+
+
+def declarative_dataset_kind(scope):
+    return {"SYNTHETIC_TECHNICAL": "SYNTHETIC", HISTORICAL_SCOPE: "LOCAL_HISTORICAL"}.get(scope)
 
 
 class DatasetPin(Model):
@@ -123,14 +128,17 @@ class ExecutionRequest(Model):
             lineage is None
             or self.dispatch_journal is None
             or not Path(self.dispatch_journal).is_absolute()
-            or self.plan.scope != "SYNTHETIC_TECHNICAL"
+            or declarative_dataset_kind(self.plan.scope) is None
             or self.plan.comparison is not None
             or len(self.plan.datasets) != 1
-            or self.plan.datasets[0].kind != "SYNTHETIC"
+            or self.plan.datasets[0].kind != declarative_dataset_kind(self.plan.scope)
             or self.plan.datasets[0].parquet_sha256 != lineage.dataset_sha256
             or self.source_attempt_id is not None
             or self.source_implementation_receipt_sha256 is not None
             or self.operator_format_repair is not None
         ):
-            raise ValueError("Declarative execution requires the original synthetic dataset")
+            raise ValueError(
+                "Declarative execution requires the original synthetic dataset "
+                "or approved historical scope"
+            )
         return self
