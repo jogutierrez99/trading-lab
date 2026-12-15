@@ -1,6 +1,25 @@
 # Estado actual del Trading Lab
 
-## Estado vigente — 14/12/2026
+## Estado vigente — 15/12/2026
+
+**MVP-04 — informe cuantitativo y piloto Telegram aceptados por el Arquitecto.**
+El Coordinador recupera en solo lectura el resultado consultivo persistido,
+verifica su evidencia sellada y prepara un aviso en español. El aviso
+de MVP-03B conserva los seis casos, `NEEDS_REVIEW`, `REQUEST_MORE_EVIDENCE`
+y el veredicto original `NO_DECISION`. Un outbox independiente deduplica por
+resultado y fija el mensaje y el destinatario. Comparte las transiciones de
+entrega y `TelegramTransport` con el aviso de auditoría primaria. Los resultados
+inciertos quedan sujetos a conciliación.
+
+El piloto real quedó registrado con la autorización `JOSHUA-MVP04-PILOTO-01`.
+El outbox conserva `ACCEPTED` / `TELEGRAM_SERVICE_ACCEPTED`, `message_id=137`,
+un intento y cero reintentos. La verificación del destinatario privado consta
+indirectamente mediante la huella vinculada y el recibo del transporte, que
+exige un `getChat` privado y coincidente antes del envío. La lectura del mensaje
+por el destinatario queda sin acreditar. Se comunicaron 72 pruebas satisfactorias
+con configuración ficticia y transporte simulado. GUARDIAN acreditó C01–C10 con
+dictamen `PASS` y `NO_MANDATORY_CORRECTIONS_REMAIN`. El Arquitecto aceptó la
+implementación y la auditoría independiente.
 
 **MVP-03B — piloto histórico acreditado y aceptado por el Arquitecto.**
 FORGE verificó los SHA-256, la huella nativa y las 9.704 velas continuas del
@@ -773,7 +792,7 @@ pendientes afectados sin inventar fills. Límites 30/90 s y estrategia conservad
 Alertas Telegram implementadas como proceso observacional independiente:
 `scripts/notification_watcher.py`, events/sessions SQLite read-only, cursor externo
 atómico, primer arranque from-now, replay/dry-run y retries HTTP acotados.
-Carga las cuatro variables Telegram desde `.env` del proyecto al iniciar, con prioridad
+Carga las variables Telegram permitidas desde `.env` al iniciar, con prioridad
 del entorno de la terminal; no carga variables OKX/trading ni lee `.env` al importar. Ver
 [operación y límites de entrega](telegram-notifications.md). Sin cambios a runner,
 Store, señales, riesgo ni configuración de trading. Verificación con mocks y journals

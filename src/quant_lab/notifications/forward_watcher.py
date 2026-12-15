@@ -24,6 +24,7 @@ TELEGRAM_VARIABLES = frozenset(
     {
         "TELEGRAM_BOT_TOKEN",
         "TELEGRAM_CHAT_ID",
+        "TRADING_LAB_TELEGRAM_VERIFIED_PRIVATE_CHAT_ID",
         "TELEGRAM_NOTIFICATIONS_ENABLED",
         "TELEGRAM_POLL_SECONDS",
     }
@@ -31,7 +32,7 @@ TELEGRAM_VARIABLES = frozenset(
 
 
 def load_telegram_env(path: Path) -> None:
-    """Load only four Telegram settings; explicit shell variables take precedence.
+    """Load allowlisted Telegram settings. Existing process variables take precedence.
 
     Supports single-line KEY=value, optional export, quotes and trailing comments.
     No shell execution, interpolation or changes to OKX/trading variables.

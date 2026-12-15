@@ -139,7 +139,7 @@ económica siguen separadas.
 `donchian_notification_watcher.py` es opcional, separado del runner y del watcher RMM.
 Reutiliza transporte sanitizado/retries Telegram, lector SQLite read-only y helpers
 de cursor/lock atómico. Propios donchian_telegram_state.json y donchian_telegram.lock.
-No modifica secretos: lee solo cuatro variables Telegram existentes al arrancar;
+No modifica secretos. Aplica la lista permitida del cargador Telegram al arrancar;
 la carga no ocurre al importar. Primer arranque from-now; dry-run imprime sin HTTP
 ni cursor. Señales e intents individuales persisten; alertas agrupadas evitan seis
 mensajes por el mismo cierre y mantienen las doce contabilidades. Entradas, salidas,

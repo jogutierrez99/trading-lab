@@ -42,8 +42,9 @@ class Outcome:
 class TelegramTransport:
     """No credentials/URLs/response bodies/exceptions escape this class."""
 
-    def __init__(self, opener=None):
+    def __init__(self, opener=None, *, expected_recipient=None):
         self.opener = opener or build_opener(NoRedirect())
+        self.expected_recipient = expected_recipient
 
     def _call(self, method, payload, token):
         request = Request(
@@ -57,15 +58,26 @@ class TelegramTransport:
                 return json.loads(response.read(65536))
         except HTTPError as exc:
             try:
+                if not 400 <= exc.code < 500:
+                    return None
                 return json.loads(exc.read(65536))
             finally:
                 exc.close()
 
     def send(self, text):
         token = os.getenv("TELEGRAM_BOT_TOKEN", "")
-        if not re.fullmatch(r"\d+:[A-Za-z0-9_-]+", token) or recipient() is None:
+        chat = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+        verified = os.getenv("TRADING_LAB_TELEGRAM_VERIFIED_PRIVATE_CHAT_ID", "").strip()
+        if (
+            not re.fullmatch(r"\d+:[A-Za-z0-9_-]+", token)
+            or not re.fullmatch(r"[1-9][0-9]{0,19}", chat)
+            or chat != verified
+        ):
             return Outcome("RETRYABLE", "MISSING_VERIFIED_TELEGRAM_CONFIGURATION")
-        chat = os.environ["TELEGRAM_CHAT_ID"].strip()
+        if self.expected_recipient is not None and digest("telegram-private:" + chat) != (
+            self.expected_recipient
+        ):
+            return Outcome("FAILED", "DESTINATION_BINDING_CHANGED")
         try:
             preflight = self._call("getChat", {"chat_id": chat}, token)
             result = preflight.get("result", {})
@@ -89,7 +101,11 @@ class TelegramTransport:
             if payload.get("ok") is True:
                 result = payload.get("result", {})
                 identifier = result.get("message_id")
-                if type(identifier) is int and str(result.get("chat", {}).get("id")) == chat:
+                if (
+                    type(identifier) is int
+                    and identifier > 0
+                    and str(result.get("chat", {}).get("id")) == chat
+                ):
                     return Outcome("ACCEPTED", "TELEGRAM_SERVICE_ACCEPTED", identifier)
                 return Outcome("UNKNOWN", "ACCEPTANCE_WITHOUT_MATCHING_RECEIPT")
             code = payload.get("error_code")
@@ -106,6 +122,9 @@ class TelegramTransport:
 
 
 class Outbox:
+    table = "audit_outbox"
+    max_attempts = 3
+
     def __init__(self, store):
         self.store = store
         self.lock = store.path.with_suffix(".notification.lock")
@@ -113,7 +132,7 @@ class Outbox:
     def get(self, identifier):
         with self.store.connection() as conn:
             row = conn.execute(
-                "SELECT * FROM audit_outbox WHERE notification_id=?", (identifier,)
+                f"SELECT * FROM {self.table} WHERE notification_id=?", (identifier,)
             ).fetchone()
         if not row:
             raise ValueError("Unknown notification")
@@ -203,40 +222,49 @@ class Outbox:
             }
         try:
             with coordinator_lock(self.lock):
-                return self._send(identifier, destination, retry, transport or TelegramTransport())
+                return self._send(
+                    identifier,
+                    destination,
+                    retry,
+                    transport or TelegramTransport(expected_recipient=destination),
+                )
         except ValueError as exc:
             if "owns the OS lock" in str(exc):
                 return self.get(identifier) | {"busy": True}
             raise
 
+    def _validate_source(self, row):
+        if Auditor(self.store).inspect(row["audit_id"])["status"] == "PREPARED":
+            raise ValueError("Notification evidence changed")
+
     def _send(self, identifier, destination, retry, transport):
         with self.store.transaction() as conn:
             row = dict(
                 conn.execute(
-                    "SELECT * FROM audit_outbox WHERE notification_id=?", (identifier,)
+                    f"SELECT * FROM {self.table} WHERE notification_id=?", (identifier,)
                 ).fetchone()
             )
             if row["status"] not in ({"DRAFT", "RETRYABLE"} if retry else {"DRAFT"}):
                 return row
-            if row["attempts"] >= 3:
+            if row["attempts"] >= self.max_attempts:
                 raise ValueError("Manual notification attempt limit exhausted")
             if row["retry_after_utc"] and row["retry_after_utc"] > time.time():
                 return row | {"blocked": "Respect Telegram cooldown before explicit retry"}
             if row["recipient_sha256"] and row["recipient_sha256"] != destination:
                 raise ValueError("Recipient differs from immutable outbox binding")
-            audit = Auditor(self.store).inspect(row["audit_id"])
-            if audit["status"] == "PREPARED" or digest(row["message"]) != row["message_sha256"]:
+            self._validate_source(row)
+            if digest(row["message"]) != row["message_sha256"]:
                 raise ValueError("Notification evidence changed")
             # Serialize even different audits; no burst or background retries.
             last = conn.execute(
-                "SELECT MAX(retry_after_utc) FROM audit_outbox WHERE status IN "
+                f"SELECT MAX(retry_after_utc) FROM {self.table} WHERE status IN "
                 "('ACCEPTED','SENDING','RETRYABLE')"
             ).fetchone()[0]
             if last and last > time.time():
                 return row | {"blocked": "Global notification cooldown"}
             conn.execute(
                 (
-                    "UPDATE audit_outbox SET status='SENDING',recipient_sha256=?, "
+                    f"UPDATE {self.table} SET status='SENDING',recipient_sha256=?, "
                     "attempts=attempts+1,updated_at_utc=?,retry_after_utc=? WHERE "
                     "notification_id=?"
                 ),
@@ -251,7 +279,7 @@ class Outbox:
         with self.store.transaction() as conn:
             conn.execute(
                 (
-                    "UPDATE audit_outbox SET status=?,message_id=?,outcome=?,retr"
+                    f"UPDATE {self.table} SET status=?,message_id=?,outcome=?,retr"
                     "y_after_utc=?,updated_at_utc=? WHERE notification_id=? AND s"
                     "tatus='SENDING'"
                 ),
@@ -279,13 +307,13 @@ class Outbox:
             raise ValueError("Verified service message_id required for accepted reconciliation")
         with coordinator_lock(self.lock), self.store.transaction() as conn:
             row = conn.execute(
-                "SELECT * FROM audit_outbox WHERE notification_id=?", (identifier,)
+                f"SELECT * FROM {self.table} WHERE notification_id=?", (identifier,)
             ).fetchone()
             if not row or row["status"] not in {"UNKNOWN", "SENDING"}:
                 raise ValueError("Only uncertain/stopped delivery can be reconciled")
             conn.execute(
                 (
-                    "UPDATE audit_outbox SET "
+                    f"UPDATE {self.table} SET "
                     "status=?,message_id=?,outcome=?,updated_at_utc=? WHERE "
                     "notification_id=?"
                 ),

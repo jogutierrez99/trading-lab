@@ -30,10 +30,15 @@ python scripts/notification_watcher.py
 
 Los valores anteriores son placeholders. No introducir credenciales en scripts ni
 Git. `.env.example` contiene nombres vacíos; `.env` y `.env.*` están ignorados. El
-watcher carga automáticamente solo las cuatro variables Telegram, al arrancar y nunca
+watcher carga automáticamente solo las variables Telegram de la lista permitida, al arrancar y nunca
 al importar. Acepta UTF-8 (con o sin BOM), valores de una línea, comillas, comentarios
 y prefijo `export`. No ejecuta comandos ni expande `${VARIABLES}`. No carga claves OKX
 ni modifica variables de trading. El forward conserva su comportamiento anterior.
+
+El mismo cargador admite `TRADING_LAB_TELEGRAM_VERIFIED_PRIVATE_CHAT_ID` para los
+envíos auditados del Coordinador, incluido MVP-04. En esos envíos debe coincidir con
+el `TELEGRAM_CHAT_ID` positivo del chat privado verificado. Las variables ya definidas
+en el proceso tienen prioridad sobre `.env`.
 Los cambios de `.env` requieren reiniciar solo el watcher. Sin activar
 `TELEGRAM_NOTIFICATIONS_ENABLED=true`, termina sin enviar ni consumir eventos. Si se
 activa sin credenciales válidas, termina con un error de configuración sin mostrarlas.

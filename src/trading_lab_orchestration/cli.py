@@ -103,6 +103,9 @@ def main(argv: list[str] | None = None) -> int:
     notice.add_argument("--reason", required=True)
     notice.add_argument("--message-id", type=int)
     notice.add_argument("--confirm-stopped", action="store_true")
+    from .quantitative_outbox import add_commands as add_quantitative_notice_commands
+
+    add_quantitative_notice_commands(commands)
     commands.add_parser("api-budget")
     opening = commands.add_parser("api-budget-open")
     opening.add_argument("--opening-spend-cents", type=int, required=True)
@@ -160,6 +163,10 @@ def main(argv: list[str] | None = None) -> int:
             flow.add_argument("--project-id", required=True)
     args = parser.parse_args(argv)
     try:
+        if args.command.startswith("quant-notice-"):
+            from .quantitative_outbox import run_command
+
+            return run_command(args)
         if args.command in {"research-doctor", "research-intake"}:
             from .audit_model import Budget, ExistingBudgetStore
             from .audit_openai import OpenAIResponses, load_openai_key

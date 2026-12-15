@@ -40,6 +40,7 @@ def isolated_environment(monkeypatch, tmp_path):
     for name in (
         "TELEGRAM_BOT_TOKEN",
         "TELEGRAM_CHAT_ID",
+        "TRADING_LAB_TELEGRAM_VERIFIED_PRIVATE_CHAT_ID",
         "TELEGRAM_NOTIFICATIONS_ENABLED",
         "TELEGRAM_POLL_SECONDS",
     ):
@@ -51,6 +52,7 @@ def test_dotenv_loading_quotes_comments_and_scope(tmp_path, monkeypatch):
     path.write_text(
         '\ufeffexport TELEGRAM_BOT_TOKEN="12345:dummy_token" # comment\n'
         "TELEGRAM_CHAT_ID='-123456'\nTELEGRAM_NOTIFICATIONS_ENABLED=true\n"
+        "TRADING_LAB_TELEGRAM_VERIFIED_PRIVATE_CHAT_ID=123456\n"
         "TELEGRAM_POLL_SECONDS=2\nTRADING_ENABLED=true\nOKX_API_SECRET=ignored\n",
         encoding="utf-8",
     )
@@ -59,6 +61,7 @@ def test_dotenv_loading_quotes_comments_and_scope(tmp_path, monkeypatch):
     fw.load_telegram_env(path)
     assert fw.os.environ["TELEGRAM_BOT_TOKEN"] == "12345:dummy_token"
     assert fw.os.environ["TELEGRAM_CHAT_ID"] == "-123456"
+    assert fw.os.environ["TRADING_LAB_TELEGRAM_VERIFIED_PRIVATE_CHAT_ID"] == "123456"
     assert fw.os.environ["TELEGRAM_NOTIFICATIONS_ENABLED"] == "true"
     assert fw.os.environ["TRADING_ENABLED"] == "false"
     assert "OKX_API_SECRET" not in fw.os.environ
@@ -67,12 +70,16 @@ def test_dotenv_loading_quotes_comments_and_scope(tmp_path, monkeypatch):
 def test_dotenv_shell_precedence_and_no_interpolation(tmp_path, monkeypatch):
     path = tmp_path / ".env"
     path.write_text(
-        "TELEGRAM_NOTIFICATIONS_ENABLED=true\nTELEGRAM_CHAT_ID='${PRIVATE}'\n", encoding="utf-8"
+        "TELEGRAM_NOTIFICATIONS_ENABLED=true\nTELEGRAM_CHAT_ID='${PRIVATE}'\n"
+        "TRADING_LAB_TELEGRAM_VERIFIED_PRIVATE_CHAT_ID=123456\n",
+        encoding="utf-8",
     )
     monkeypatch.setenv("TELEGRAM_NOTIFICATIONS_ENABLED", "false")
+    monkeypatch.setenv("TRADING_LAB_TELEGRAM_VERIFIED_PRIVATE_CHAT_ID", "654321")
     fw.load_telegram_env(path)
     assert fw.os.environ["TELEGRAM_NOTIFICATIONS_ENABLED"] == "false"
     assert fw.os.environ["TELEGRAM_CHAT_ID"] == "${PRIVATE}"
+    assert fw.os.environ["TRADING_LAB_TELEGRAM_VERIFIED_PRIVATE_CHAT_ID"] == "654321"
 
 
 def test_dotenv_missing_and_malformed_do_not_disclose_values(tmp_path):
