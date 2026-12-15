@@ -203,6 +203,21 @@ class AgentCoordinator:
 
         return prepared_audit(self, request_id)
 
+    def declarative_execution_inputs(self, request_id, execution_id):
+        from .declarative_results import execution_inputs
+
+        return execution_inputs(self, request_id, execution_id)
+
+    def ingest_declarative_catalogue(self, request_id):
+        from .declarative_results import ingest_catalogue
+
+        return ingest_catalogue(self, request_id)
+
+    def declarative_result(self, request_id):
+        from .declarative_results import result
+
+        return result(self, request_id)
+
     def verified_audit_projection(self, request_id, *, limits=None):
         """Explicit read-only verification plus private disposable bundle publication."""
         from .agent_evidence_projection import build_verified_projection

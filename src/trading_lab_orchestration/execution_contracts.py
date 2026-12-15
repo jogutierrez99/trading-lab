@@ -9,6 +9,7 @@ from .contracts import Identifier, Model, Text
 from .implementation_contracts import Hash
 
 GitCommit = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
+DECLARATIVE_ORIGIN = "DECLARATIVE_VERIFIED"
 
 
 class DatasetPin(Model):
@@ -69,6 +70,20 @@ class ExecutionPlan(Model):
         return self
 
 
+class DeclarativeLineage(Model):
+    source_request_id: Identifier
+    design_execution_id: Hash
+    admission_id: Hash
+    specification_sha256: Hash
+    manifest_sha256: Hash
+    capabilities_sha256: Hash
+    projection_fingerprint: Hash
+    adapter_version: Text
+    adapter_sha256: Hash
+    configuration_sha256: Hash
+    dataset_sha256: Hash
+
+
 class ExecutionRequest(Model):
     schema_version: Literal["1.0"]
     kind: Literal["BacktestExecutionRequest"]
@@ -90,5 +105,32 @@ class ExecutionRequest(Model):
     input_files: dict[Text, Hash]
     plan: ExecutionPlan
     source_attempt_id: Identifier | None = None
-    implementation_origin: Literal["CODEX_CLI", "MANUAL_TECHNICAL_REPAIR"] = "CODEX_CLI"
+    implementation_origin: Literal[
+        "CODEX_CLI", "MANUAL_TECHNICAL_REPAIR", "DECLARATIVE_VERIFIED"
+    ] = "CODEX_CLI"
     source_implementation_receipt_sha256: Hash | None = None
+    declarative_lineage: DeclarativeLineage | None = None
+    dispatch_journal: Text | None = None
+
+    @model_validator(mode="after")
+    def declarative_scope(self):
+        lineage = self.declarative_lineage
+        if self.implementation_origin != DECLARATIVE_ORIGIN:
+            if lineage is not None or self.dispatch_journal is not None:
+                raise ValueError("Declarative lineage requires declarative origin")
+            return self
+        if (
+            lineage is None
+            or self.dispatch_journal is None
+            or not Path(self.dispatch_journal).is_absolute()
+            or self.plan.scope != "SYNTHETIC_TECHNICAL"
+            or self.plan.comparison is not None
+            or len(self.plan.datasets) != 1
+            or self.plan.datasets[0].kind != "SYNTHETIC"
+            or self.plan.datasets[0].parquet_sha256 != lineage.dataset_sha256
+            or self.source_attempt_id is not None
+            or self.source_implementation_receipt_sha256 is not None
+            or self.operator_format_repair is not None
+        ):
+            raise ValueError("Declarative execution requires the original synthetic dataset")
+        return self

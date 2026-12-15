@@ -19,6 +19,55 @@ from .verified_audit_models import MATERIAL_VERSION, EvidenceRevalidationError, 
 from .verified_audit_source import HostVerifiedAuditProjection
 
 
+def _projection_context(projection, capture):
+    """Build the provider view without replacing the sealed host projection."""
+    data = projection.model_dump(mode="json")
+    body = data["body"]
+    details = body["source_details"]
+    if details["runner_plan"]["representation"] != "TLAgents.declarative-native-runner-plan/1.0":
+        return data
+
+    details["classification_commitments"] = [
+        {
+            "origin_reference_key": group["origin_reference_key"],
+            "protocol": group["protocol"],
+            "row_count": len(group["rows"]),
+            "rows_sha256": sha(canonical(group["rows"]).encode()),
+        }
+        for group in details.pop("classifications")
+    ]
+    for case in details["native_cases"]:
+        metrics = case["metrics"]
+        conditions = case["experimental_conditions"]
+        shared = sorted(
+            key
+            for key in metrics.keys() & conditions.keys()
+            if canonical(metrics[key]) == canonical(conditions[key])
+        )
+        case["metric_keys_from_conditions"] = shared
+        for key in shared:
+            del metrics[key]
+
+    # The catalogue already carries consultative cases from the very same verified graph.
+    # The original full graph rows are available in the digest-bound private projection.
+    body["catalogue_case_ids"] = [case["id"] for case in body.pop("cases")]
+    primary = next(
+        audit for audit in capture["primary_audits"] if audit["run_id"] == body["run_id"]
+    )
+    if canonical(body["primary"]) == canonical(primary):
+        body["catalogue_primary_reference_id"] = primary["reference_id"]
+        del body["primary"]
+    if canonical(body["comparison"]) == canonical(capture["comparison"]):
+        body["comparison_in_catalogue"] = True
+        del body["comparison"]
+    return {
+        "representation": "TLAgents.declarative-consultative-view/1.0",
+        "projection_id": data["projection_id"],
+        "content_sha256": data["content_sha256"],
+        "consultative_body": body,
+    }
+
+
 def prepare_verified(agent, request_bytes, sources):
     request = strict_json(request_bytes, ValidationRequest, INPUT_LIMIT)
     if public_data(request.model_dump(mode="json")) != request.model_dump(mode="json"):
@@ -99,7 +148,7 @@ def prepare_verified(agent, request_bytes, sources):
         "request": request.model_dump(mode="json"),
         "catalogue": capture,
         "policy": policy,
-        "verified_projections": [s.projection().model_dump(mode="json") for s in sources],
+        "verified_projections": [_projection_context(s.projection(), capture) for s in sources],
     }
     if public_data(packet) != packet:
         raise ResearchError("PRIVATE_PROVIDER_CONTEXT")

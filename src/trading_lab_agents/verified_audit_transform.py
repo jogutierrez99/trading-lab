@@ -1,5 +1,6 @@
 """Closed, versioned transformations of host-verified audit facts."""
 
+from quant_lab.lab_schema import Experiment
 from trading_lab_catalog.read_models import public_data
 from trading_lab_catalog.verification import parse, sha
 from trading_lab_orchestration.contracts import canonical
@@ -40,6 +41,57 @@ OBSERVATIONS = {
     "synthetic",
     "search_history_scope",
 }
+
+
+def _runner_plan_projection(observations):
+    """Distinguish a real native run on synthetic data from a no-calculation fixture."""
+    try:
+        raw = observations["runner_plan"]
+        if observations.get("implementation_origin") != "DECLARATIVE_VERIFIED":
+            fixture = SyntheticRunnerPlan.model_validate_json(canonical(raw))
+            return "TLAgents.synthetic-runner-plan/1.0", fixture.model_dump(
+                mode="json", exclude_unset=True
+            )
+        plan = Experiment.model_validate_json(canonical(raw))
+        if (
+            observations.get("synthetic") is not True
+            or observations.get("scope") != "SYNTHETIC_TECHNICAL"
+            or observations.get("runner_status") != "COMPLETE"
+            or plan.strategy.id != "declarative_ohlcv"
+            or len(plan.markets) != 1
+            or len(plan.modes) != 1
+            or plan.markets[0].dataset_format != "bundle"
+            or plan.markets[0].timeframe not in {"1h", "4h", "1d"}
+            or plan.markets[0].dataset_id is None
+            or plan.markets[0].perpetual_data is not None
+            or plan.execution.market_mode not in {"spot", "synthetic"}
+            or plan.modes[0] not in {"LONG_ONLY", "SHORT_ONLY"}
+            or plan.strategy_parameters
+            or plan.diagnostic_periods
+            or plan.validation.walk_forward
+            or set(plan.validation.cost_stress) != {"adverse"}
+            or plan.costs is None
+        ):
+            raise ValueError("Unsupported declarative native runner plan")
+        dataset_pins = observations["dataset_identity"]
+        if (
+            len(dataset_pins) != 1
+            or dataset_pins[0]["kind"] != "SYNTHETIC"
+            or dataset_pins[0]["dataset_id"] != plan.markets[0].dataset_id
+        ):
+            raise ValueError("Native runner plan dataset mismatch")
+        fields = plan.model_dump(
+            mode="json",
+            exclude={
+                "app": True,
+                "description": True,
+                "strategy": {"config"},
+                "markets": {"__all__": {"dataset"}},
+            },
+        )
+        return "TLAgents.declarative-native-runner-plan/1.0", fields
+    except (KeyError, TypeError, ValueError, IndexError):
+        raise ResearchError("PROJECTION_RUNNER_PLAN_UNSUPPORTED") from None
 
 
 def transform(verdict, primary, specification, bridge):
@@ -290,13 +342,25 @@ def transform(verdict, primary, specification, bridge):
                     "PRIMARY_FACT",
                     target=["primary", "identity_pins", "datasets", "source_pins", i, key],
                 )
-    # Recognizing a root is insufficient: only this frozen synthetic plan shape
-    # is understood. New fields, nested objects, wrong types or false flags block.
-    try:
-        runner = SyntheticRunnerPlan.model_validate_json(canonical(observations["runner_plan"]))
-    except (KeyError, ValueError):
-        raise ResearchError("PROJECTION_RUNNER_PLAN_UNSUPPORTED") from None
+    representation, runner_fields = _runner_plan_projection(observations)
+    native_runner = representation == "TLAgents.declarative-native-runner-plan/1.0"
     for key, value in observations["runner_plan"].items():
+        if native_runner:
+            retained = key in runner_fields
+            origin(
+                ["observations", "runner_plan", key],
+                value,
+                "TYPED_RUNNER_PLAN",
+                disposition=(
+                    "TYPED_TRANSFORM"
+                    if key in {"strategy", "markets"}
+                    else "EXPLICIT"
+                    if retained
+                    else "PRIVATE_COMMITTED"
+                ),
+                target=["source_details", "runner_plan", "fields", key] if retained else None,
+            )
+            continue
         if key != "material_limitations":
             origin(
                 ["observations", "runner_plan", key],
@@ -304,8 +368,9 @@ def transform(verdict, primary, specification, bridge):
                 "TYPED_RUNNER_PLAN",
                 target=["source_details", "runner_plan", "fields", key],
             )
-    if "material_limitations" in runner.model_fields_set:
-        if runner.material_limitations is None:
+    if "material_limitations" in runner_fields:
+        limitations = runner_fields["material_limitations"]
+        if limitations is None:
             declaration(
                 "RUNNER_MATERIAL_LIMITATION",
                 ["observations", "runner_plan", "material_limitations"],
@@ -314,7 +379,7 @@ def transform(verdict, primary, specification, bridge):
         else:
             origin(
                 ["observations", "runner_plan", "material_limitations"],
-                runner.material_limitations,
+                limitations,
                 "TYPED_RUNNER_PLAN",
                 disposition="CONTAINER",
                 reason=(
@@ -322,7 +387,7 @@ def transform(verdict, primary, specification, bridge):
                     "no deduplication or truncation."
                 ),
             )
-            for i, value in enumerate(runner.material_limitations):
+            for i, value in enumerate(limitations):
                 declaration(
                     "RUNNER_MATERIAL_LIMITATION",
                     ["observations", "runner_plan", "material_limitations", i],
@@ -334,8 +399,8 @@ def transform(verdict, primary, specification, bridge):
         "material_rule_version": MATERIAL_VERSION,
         "material_declarations": declarations,
         "runner_plan": {
-            "representation": "TLAgents.synthetic-runner-plan/1.0",
-            "fields": runner.model_dump(mode="json", exclude_unset=True),
+            "representation": representation,
+            "fields": runner_fields,
         },
         "primary_control": {
             k: v

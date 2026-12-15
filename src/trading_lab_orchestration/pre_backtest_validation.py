@@ -118,34 +118,41 @@ class PreBacktestValidation:
             "projection_fingerprint": identity("PreBacktestProjection", projected),
         }, True
 
-    def _decision(self, execution_id, *, create):
+    @staticmethod
+    def _check_execution_id(execution_id):
         if type(execution_id) is not str or re.fullmatch(r"[a-f0-9]{64}", execution_id) is None:
             raise ValueError("PRE_BACKTEST_EXECUTION_ID_INVALID")
+
+    def _decision_in(self, conn, execution_id, *, create):
+        self._check_execution_id(execution_id)
+        decision, durable = self._evaluate(conn, execution_id)
+        if not durable:
+            return {**decision, "decision_id": None}
+        decision["decision_id"] = identity(
+            "PreBacktestDecision", [VERSION, execution_id, decision["design_binding_sha"]]
+        )
+        saved = [
+            event
+            for event in _events(conn, decision["request_id"])
+            if event.get("protocol") == VERSION
+            and event.get("kind") == KIND
+            and event.get("execution_id") == execution_id
+        ]
+        if saved:
+            if len(saved) != 1 or saved[0] != decision:
+                raise ValueError("PRE_BACKTEST_DECISION_CONTRADICTION")
+            return saved[0]
+        if not create:
+            return None
+        self.journal.event(conn, decision["request_id"], decision)
+        return decision
+
+    def _decision(self, execution_id, *, create):
         store = self.journal.store
         with store.transaction() if create else store.connection() as conn:
             if not create:
                 conn.execute("BEGIN")
-            decision, durable = self._evaluate(conn, execution_id)
-            if not durable:
-                return {**decision, "decision_id": None}
-            decision["decision_id"] = identity(
-                "PreBacktestDecision", [VERSION, execution_id, decision["design_binding_sha"]]
-            )
-            saved = [
-                event
-                for event in _events(conn, decision["request_id"])
-                if event.get("protocol") == VERSION
-                and event.get("kind") == KIND
-                and event.get("execution_id") == execution_id
-            ]
-            if saved:
-                if len(saved) != 1 or saved[0] != decision:
-                    raise ValueError("PRE_BACKTEST_DECISION_CONTRADICTION")
-                return saved[0]
-            if not create:
-                return None
-            self.journal.event(conn, decision["request_id"], decision)
-        return decision
+            return self._decision_in(conn, execution_id, create=create)
 
     def admit(self, execution_id):
         """Evaluate explicitly and return favorable evidence only after commit."""

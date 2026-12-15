@@ -260,8 +260,29 @@ def _build(owner, request_id, *, limits=None, archive=False):
     row = Auditor(owner.workspace.queue).get(proof["audit_id"])
     if row["status"] != "COMPLETED_WITH_LIMITATIONS":
         raise ResearchError("BLOCKED_EVIDENCE")
-    spec = owner.specification(request_id)
-    bridge = _executed_compatibility(owner, request_id, execution, spec)
+    from .execution_contracts import DECLARATIVE_ORIGIN
+
+    if execution.get("implementation_origin") == DECLARATIVE_ORIGIN:
+        from .execution_inputs import resolve_implementation
+
+        current = verify_execution(owner, request_id, execution_reference(execution))
+        if current != execution:
+            raise ResearchError("DECLARATIVE_EXECUTION_CHANGED")
+        _, delivery, _, _ = resolve_implementation(owner.workspace.queue, execution["attempt_id"])
+        spec = delivery.specification
+        lineage = execution["declarative_lineage"]
+        semantic = parse(spec.manifest.evaluation_plan.robustness_plan)["scientific_data"]
+        bridge = {
+            "facts": {
+                "manifest_sha256": lineage["manifest_sha256"],
+                "capability_fingerprint": lineage["capabilities_sha256"],
+                "dataset_file_sha256": lineage["dataset_sha256"],
+                "protocol_sha256": semantic["protocol_sha256"],
+            }
+        }
+    else:
+        spec = owner.specification(request_id)
+        bridge = _executed_compatibility(owner, request_id, execution, spec)
     with EvidenceFiles(owner.workspace.root) as files:
         root = Path(row["root"])
         raw = files.read(root / "audit_verdict.json", limits.verdict_bytes)

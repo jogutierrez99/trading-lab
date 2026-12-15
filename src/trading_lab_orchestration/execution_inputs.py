@@ -101,6 +101,10 @@ def verified_implementation(store, identifier):
 
 
 def resolve_implementation(store, identifier):
+    if identifier.startswith("declarative_"):
+        from .declarative_delivery import resolve_delivery
+
+        return resolve_delivery(store, identifier)
     if identifier.startswith("repair_"):
         from .manual_repair import ManualRepair
 
@@ -108,7 +112,7 @@ def resolve_implementation(store, identifier):
     return verified_implementation(store, identifier)
 
 
-def archive_base(attempt, destination):
+def archive_base(attempt, destination, *, source_only=False):
     result = subprocess.run(
         [
             "git",
@@ -121,6 +125,7 @@ def archive_base(attempt, destination):
             "archive",
             "--format=zip",
             attempt["base_commit"],
+            *(("--", "src", "pyproject.toml") if source_only else ()),
         ],
         capture_output=True,
         timeout=30,
@@ -156,14 +161,19 @@ def prepare_inputs(root, attempt, implementation, receipt, plan):
         raise ValueError(
             "Only ordinary OHLCV runner is supported; use dedicated protocols separately"
         )
-    if implementation.plan.operation == "NEW_EXPERIMENT":
+    declarative = receipt.get("origin") == "DECLARATIVE_VERIFIED"
+    if declarative:
+        if plan.model_dump(mode="json") != receipt["plan"]:
+            raise ValueError("Declarative execution plan differs from verified configuration")
+    elif implementation.plan.operation == "NEW_EXPERIMENT":
         if source != (Path(attempt["workspace"]) / implementation.plan.paths()[0]).resolve():
             raise ValueError("Use the verified experiment implementation")
     elif experiment.strategy.id != implementation.plan.target:
         raise ValueError("Experiment strategy does not match the verified implementation")
     original_profile = (source.parent / experiment.strategy.config).resolve()
     if (
-        implementation.plan.operation == "NEW_STRATEGY"
+        not declarative
+        and implementation.plan.operation == "NEW_STRATEGY"
         and original_profile
         != (Path(attempt["workspace"]) / implementation.plan.paths()[1]).resolve()
     ):
@@ -200,7 +210,7 @@ def prepare_inputs(root, attempt, implementation, receipt, plan):
                 raise ValueError(f"Dataset/provenance hash mismatch: {name}")
             inputs[str(Path(name).resolve())] = sha
     workspace = root / "workspace"
-    archive_base(attempt, workspace)
+    archive_base(attempt, workspace, source_only=declarative)
     for name, sha in receipt["files"].items():
         content = relative_file(Path(attempt["workspace"]), name).read_bytes()
         path = relative_file(workspace, name)

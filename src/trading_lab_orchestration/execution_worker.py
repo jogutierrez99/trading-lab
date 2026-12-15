@@ -111,6 +111,10 @@ def main(argv=None):
         request = ExecutionRequest.model_validate_json(args.request.read_text())
         experiment, report = preflight(request)
         if args.action == "run":
+            if request.declarative_lineage is not None:
+                from .declarative_dispatch import verify_consumption
+
+                verify_consumption(request, file_hash(args.request))
             from quant_lab.lab_runner import run
 
             comparison = request.plan.comparison

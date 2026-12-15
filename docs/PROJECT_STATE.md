@@ -2,6 +2,33 @@
 
 ## Estado vigente — 14/12/2026
 
+**MVP-03A — recorrido declarativo sintético verificado y aceptado por el
+Arquitecto. Publicación convencional pendiente de verificación.**
+`declarative_ohlcv` v1.0.0 interpreta las fórmulas y reglas del perfil existente.
+El recuperador consulta la admisión persistida, valida el Parquet sintético contra
+su identidad original y forma la configuración por candidato. Joshua comunicó
+dos pruebas de recuperación y rechazo aprobadas (4,54 s, salida 0) en PowerShell
+ordinario, antes de la ampliación contractual.
+
+El origen `DECLARATIVE_VERIFIED` queda limitado a `SYNTHETIC_TECHNICAL`.
+La autorización separada se liga a la solicitud sellada, se consume al pasar a
+`RUNNING` y se vuelve a comprobar en el worker. Se preservan el ejecutor, el
+motor, CODEX_CLI y la reparación verificada. FORGE superó pruebas dirigidas de
+adaptador, despacho, empaquetado, contexto y contratos. Joshua superó la prueba
+integral en PowerShell ordinario (1 aprobada, 6 deseleccionadas, 47,22 s, salida 0).
+El run `20261215T094623Z-3dce01fae9d6` completó seis casos sintéticos con
+Executor y StudyBackend, auditoría primaria `COMPLETED_WITH_LIMITATIONS`
+y veredicto `NO_DECISION`. QuantValidator V1, con proveedor simulado, produjo
+`NEEDS_REVIEW` / `NO_DECISION`. La prueba reabrió el workspace y recuperó
+el resultado persistido sin autoridad de ejecución.
+
+El contexto consultivo congelado ocupa 61.099 bytes frente al límite de 65.536.
+Conserva las métricas y obligaciones, referencia valores duplicados y mantiene
+las tablas de clasificación selladas mediante compromisos SHA-256. Un contexto
+por encima del límite bloquea antes de invocar al proveedor. GUARDIAN acreditó
+C01–C10 con dictamen `PASS` y `NO_MANDATORY_CORRECTIONS_REMAIN`. El Arquitecto
+aceptó la implementación y la auditoría independiente.
+
 **MVP-02C — Validador Pre-Backtest implementado, validado y aceptado para consolidación local.**
 El Coordinador expone una admisión explícita a partir de un resultado durable del
 Diseñador identificado por `execution_id`. Comprueba el vínculo original,

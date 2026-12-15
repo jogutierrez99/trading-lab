@@ -9,7 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .contracts import canonical, digest
-from .execution_contracts import ExecutionPlan, ExecutionRequest
+from .execution_contracts import DECLARATIVE_ORIGIN, ExecutionPlan, ExecutionRequest
 from .execution_inputs import prepare_inputs, resolve_implementation, verify_hashes
 from .process_identity import inspected, pending, record_process
 from .processes import coordinator_lock, run_process
@@ -108,6 +108,11 @@ class Executor:
             attempt, implementation, receipt_path, receipt = resolve_implementation(
                 self.store, implementation_id
             )
+            declarative = receipt.get("origin") == DECLARATIVE_ORIGIN
+            if declarative and (
+                retry_of is not None or plan.model_dump(mode="json") != receipt["plan"]
+            ):
+                raise ValueError("Declarative preparation requires its exact verified plan")
             root = Path(artifacts).resolve() / ("execution_" + uuid4().hex)
             for protected in [
                 Path(attempt["repo"]),
@@ -216,9 +221,15 @@ class Executor:
                     candidate_id=implementation.candidate_id,
                     implementation_id=implementation_id,
                     source_attempt_id=attempt.get("parent_attempt_id"),
-                    implementation_origin="MANUAL_TECHNICAL_REPAIR"
-                    if attempt.get("manual_repair_id")
-                    else "CODEX_CLI",
+                    implementation_origin=(
+                        DECLARATIVE_ORIGIN
+                        if declarative
+                        else "MANUAL_TECHNICAL_REPAIR"
+                        if attempt.get("manual_repair_id")
+                        else "CODEX_CLI"
+                    ),
+                    declarative_lineage=receipt["lineage"] if declarative else None,
+                    dispatch_journal=str(self.store.path) if declarative else None,
                     source_implementation_receipt_sha256=receipt.get("source_receipt_sha256"),
                     implementation_receipt=str(receipt_path),
                     implementation_receipt_sha256=file_hash(receipt_path),
@@ -236,6 +247,9 @@ class Executor:
                 )
                 write_json(root / "workspace-files.json", tree)
                 encoded = request.model_dump(mode="json")
+                if request.declarative_lineage is None:
+                    encoded.pop("declarative_lineage")
+                    encoded.pop("dispatch_journal")
                 if not plan.comparison:
                     encoded["plan"].pop("comparison")
                 write_json(root / "request.json", encoded)
@@ -266,6 +280,20 @@ class Executor:
         ):
             raise ValueError("Manual execution provenance mismatch")
         _, _, path, receipt = resolve_implementation(self.store, request.implementation_id)
+        if request.implementation_origin == DECLARATIVE_ORIGIN:
+            if (
+                receipt.get("origin") != DECLARATIVE_ORIGIN
+                or Path(request.dispatch_journal) != self.store.path
+                or request.declarative_lineage.model_dump(mode="json") != receipt["lineage"]
+                or request.plan.model_dump(mode="json") != receipt["plan"]
+                or request.candidate_id != receipt["candidate_id"]
+                or request.task_id != receipt["task_id"]
+                or request.implementation_request_sha256 != receipt["request_sha256"]
+                or request.base_commit != receipt["base_commit"]
+            ):
+                raise ValueError("Declarative execution lineage mismatch")
+        elif receipt.get("origin") == DECLARATIVE_ORIGIN:
+            raise ValueError("Declarative implementation cannot enter a legacy execution")
         if (
             file_hash(path) != request.implementation_receipt_sha256
             or receipt["files"] != request.implementation_final_files
@@ -354,7 +382,46 @@ class Executor:
             raise ValueError("Full validation approval contradicts native report")
         return report
 
-    def run(self, identifier):
+    def authorize_declarative(self, identifier, *, workspace, actor):
+        """Record operator approval for this exact sealed, FULL-validated request."""
+        from .declarative_dispatch import authorize
+
+        with coordinator_lock(self.lock):
+            row = self.get(identifier)
+            if row["status"] != "PREPARED":
+                raise ValueError("DECLARATIVE_DISPATCH_REQUEST_NOT_PREPARED")
+            request = self._load(row)
+            self._approval(row)
+            return authorize(workspace, self.store, request, row["request_sha256"], actor=actor)
+
+    def _claim_declarative(self, row, request, workspace, reference):
+        from .declarative_dispatch import consume
+
+        with self.store.transaction() as conn:
+            consume(conn, workspace, self.store, request, row["request_sha256"], reference)
+            conn.execute(
+                "UPDATE executions SET status='RUNNING',started_at_utc=?,error=? "
+                "WHERE execution_id=?",
+                (
+                    utc_now(),
+                    "Authorized declarative synthetic backtest started",
+                    row["execution_id"],
+                ),
+            )
+            task = conn.execute("SELECT * FROM tasks WHERE task_id=?", (row["task_id"],)).fetchone()
+            self.store._event(
+                conn,
+                task["candidate_id"],
+                task["task_id"],
+                "task",
+                task["status"],
+                task["status"],
+                "Authorized declarative synthetic backtest started",
+                {"execution_id": request.execution_id, "execution_status": "RUNNING"},
+                actor="deterministic_executor",
+            )
+
+    def run(self, identifier, *, dispatch_workspace=None, dispatch_reference=None):
         with coordinator_lock(self.lock):
             row = self.get(identifier)
             if row["status"] != "PREPARED":
@@ -371,12 +438,17 @@ class Executor:
                 return self._state(
                     identifier, "BLOCKED", "Results already exist; refusing relaunch"
                 )
-            self._state(identifier, "RUNNING", "Manual deterministic backtest started")
-            with self.store.transaction() as conn:
-                conn.execute(
-                    "UPDATE executions SET started_at_utc=? WHERE execution_id=?",
-                    (utc_now(), identifier),
-                )
+            if request.implementation_origin == DECLARATIVE_ORIGIN:
+                self._claim_declarative(row, request, dispatch_workspace, dispatch_reference)
+            else:
+                if dispatch_workspace is not None or dispatch_reference is not None:
+                    raise ValueError("Declarative authority is not valid for legacy execution")
+                self._state(identifier, "RUNNING", "Manual deterministic backtest started")
+                with self.store.transaction() as conn:
+                    conn.execute(
+                        "UPDATE executions SET started_at_utc=? WHERE execution_id=?",
+                        (utc_now(), identifier),
+                    )
             try:
                 process = run_process(
                     self._command(request, "run", root / "runner-result.json"),
@@ -482,6 +554,8 @@ class Executor:
             "scope": request.plan.scope,
             "native_classifications": "Unchanged in hashed native summary/leaderboard/results",
         }
+        if request.implementation_origin == DECLARATIVE_ORIGIN:
+            receipt["declarative_lineage"] = request.declarative_lineage.model_dump(mode="json")
         write_json(evidence / "receipt.json", receipt)
         write_json(evidence / "hashes.json", {"receipt.json": file_hash(evidence / "receipt.json")})
         return self._state(

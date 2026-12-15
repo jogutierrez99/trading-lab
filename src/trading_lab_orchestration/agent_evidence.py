@@ -16,7 +16,7 @@ from .audit import Auditor
 from .audit_contracts import AuditRequest
 from .contracts import canonical
 from .execution import Executor
-from .execution_contracts import ExecutionRequest
+from .execution_contracts import DECLARATIVE_ORIGIN, ExecutionRequest
 from .execution_inputs import resolve_implementation
 
 
@@ -41,15 +41,6 @@ def reference(evidence):
 
 def verify_execution(owner, request_id, evidence):
     ref = reference(evidence)
-    spec = owner.specification(request_id)
-    if ref.manifest_sha256 != sha(spec.manifest.snapshot().encode()):
-        raise ValueError("EXECUTION_SCIENTIFIC_IDENTITY_MISMATCH")
-    operation = owner.journal.operation(request_id, "IMPLEMENTATION", ref.implementation_operation)
-    if operation is None or operation["status"] != "COMPLETE":
-        raise ValueError("VERIFIED_IMPLEMENTATION_REQUIRED")
-    result = parse(operation["result_json"])
-    if result["implementation_status"] != "SUCCEEDED":
-        raise ValueError("VERIFIED_IMPLEMENTATION_REQUIRED")
     store = owner.workspace.queue
     with store.connection() as c:
         row = c.execute(
@@ -58,12 +49,6 @@ def verify_execution(owner, request_id, evidence):
     if row is None:
         raise ValueError("EXECUTION_NOT_REGISTERED")
     row = dict(row)
-    if (row["attempt_id"], row["task_id"], row["manual_repair_id"]) != (
-        result["attempt_id"],
-        result["task_id"],
-        None,
-    ):
-        raise ValueError("EXECUTION_IMPLEMENTATION_LINEAGE_MISMATCH")
     if row["status"] != "SUCCEEDED":
         raise ValueError(
             "EXECUTION_UNKNOWN"
@@ -77,6 +62,43 @@ def verify_execution(owner, request_id, evidence):
     # Parse duplicate keys/non-finite values before the historical model.
     parse(raw)
     request = ExecutionRequest.model_validate_json(raw)
+    if request.implementation_origin == DECLARATIVE_ORIGIN:
+        from .declarative_dispatch import verify_consumption
+
+        lineage = request.declarative_lineage
+        if (
+            lineage.source_request_id != request_id
+            or lineage.manifest_sha256 != ref.manifest_sha256
+            or ref.implementation_operation != 1
+            or Path(request.dispatch_journal) != store.path
+        ):
+            raise ValueError("DECLARATIVE_EXECUTION_LINEAGE_MISMATCH")
+        verify_consumption(request, row["request_sha256"], terminal=True)
+        _, declaration, _, _ = resolve_implementation(store, request.implementation_id)
+        spec = declaration.specification
+        result = {
+            "task_id": request.task_id,
+            "candidate_id": declaration.candidate_id,
+            "attempt_id": request.implementation_id,
+        }
+    else:
+        spec = owner.specification(request_id)
+        operation = owner.journal.operation(
+            request_id, "IMPLEMENTATION", ref.implementation_operation
+        )
+        if operation is None or operation["status"] != "COMPLETE":
+            raise ValueError("VERIFIED_IMPLEMENTATION_REQUIRED")
+        result = parse(operation["result_json"])
+        if result["implementation_status"] != "SUCCEEDED":
+            raise ValueError("VERIFIED_IMPLEMENTATION_REQUIRED")
+    if ref.manifest_sha256 != sha(spec.manifest.snapshot().encode()):
+        raise ValueError("EXECUTION_SCIENTIFIC_IDENTITY_MISMATCH")
+    if (row["attempt_id"], row["task_id"], row["manual_repair_id"]) != (
+        result["attempt_id"],
+        result["task_id"],
+        None,
+    ):
+        raise ValueError("EXECUTION_IMPLEMENTATION_LINEAGE_MISMATCH")
     if (request.task_id, request.candidate_id, request.implementation_id) != (
         result["task_id"],
         result["candidate_id"],
@@ -128,6 +150,12 @@ def verify_execution(owner, request_id, evidence):
     if sha(raw_receipt) != ref.execution_receipt_sha256:
         raise ValueError("EXECUTION_RECEIPT_CHANGED")
     proof = parse(raw_receipt)
+    declarative = request.implementation_origin == DECLARATIVE_ORIGIN
+    if declarative and (
+        proof.get("implementation_origin") != DECLARATIVE_ORIGIN
+        or proof.get("declarative_lineage") != lineage.model_dump(mode="json")
+    ):
+        raise ValueError("DECLARATIVE_EXECUTION_RECEIPT_LINEAGE_MISMATCH")
     for key, value in {
         "execution_id": ref.execution_id,
         "task_id": result["task_id"],
@@ -149,7 +177,7 @@ def verify_execution(owner, request_id, evidence):
         total += len(raw_file)
         if sha(raw_file) != expected or total > 16 * 1024 * 1024:
             raise ValueError("EXECUTION_ARTIFACT_CHANGED_OR_LIMIT")
-    return {
+    verified_result = {
         "status": "COMPLETE",
         "error_code": None,
         **ref.model_dump(mode="json"),
@@ -163,6 +191,10 @@ def verify_execution(owner, request_id, evidence):
         "synthetic": True,
         "economic_verdict": "NO_DECISION",
     }
+    if declarative:
+        verified_result["implementation_origin"] = DECLARATIVE_ORIGIN
+        verified_result["declarative_lineage"] = lineage.model_dump(mode="json")
+    return verified_result
 
 
 def primary_audit(owner, request_id, permission, request, artifacts):
